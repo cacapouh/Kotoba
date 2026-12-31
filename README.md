@@ -98,6 +98,10 @@ bash smoke.sh
 
 現状はローカル用のアドホック署名です。Developer IDによる署名とAppleの公証は行っていません。別のMacに転送した場合はGatekeeperが起動を制限することがあります。
 
+## ライセンス
+
+Kotoba独自のコードは[MIT License](LICENSE)で公開しています。Vendor以下の第三者コードと同梱モデルには、以下のライセンスが適用されます。
+
 ## 音声認識モデルと再配布
 
 KotobaはThird Intelligenceが提供する次のコンポーネントを使用しています。
