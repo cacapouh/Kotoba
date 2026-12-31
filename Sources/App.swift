@@ -1,0 +1,419 @@
+import AppKit
+import SwiftUI
+import AVFoundation
+import HaasCoreML
+
+@main struct Kotoba {
+    @MainActor static func main() {
+        let app = NSApplication.shared
+        let delegate = Controller()
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        withExtendedLifetime(delegate) { app.run() }
+    }
+}
+
+final class Floating: NSPanel {
+    override var canBecomeKey: Bool { !ignoresMouseEvents }
+}
+
+struct TranscriptionProgress {
+    var total = 0
+    var completed = 0
+    var current = 0
+    var started = Date()
+    var estimate = 1.8
+
+    mutating func begin(_ count:Int) {
+        current = count
+        started = Date()
+    }
+    mutating func finish() {
+        let elapsed = Date().timeIntervalSince(started)
+        if elapsed > 0 { estimate = 0.35 * estimate + 0.65 * elapsed }
+        completed += current
+        current = 0
+    }
+    func fraction(at now:Date) -> Double {
+        guard total > 0 else { return 0 }
+        if completed >= total { return 1 }
+        // Smooth only the current inference. No progress beyond its real sample range.
+        let elapsed = max(0,now.timeIntervalSince(started))
+        let partial = 0.94 * (1 - exp(-1.9 * elapsed / max(0.01,estimate)))
+        return min(0.99,(Double(completed) + Double(current)*partial) / Double(total))
+    }
+}
+
+@MainActor final class Controller: NSObject, NSApplicationDelegate, ObservableObject {
+    enum Phase { case loading, idle, capturing, decoding, formatting, review, pasting, failed }
+    @Published var phase = Phase.loading
+    @Published var note = "音声モデルを準備中…"
+    @Published var text = ""
+    @Published var original = ""
+    @Published var progress = TranscriptionProgress()
+    @Published var seconds = 0
+    @Published var bars = Array(repeating: Float(0), count: 36)
+    @Published var shortcut = min(4,max(0,UserDefaults.standard.object(forKey:"shortcutV2") as? Int ?? 4))
+    @Published var preview = UserDefaults.standard.bool(forKey:"preview") {
+        didSet { UserDefaults.standard.set(preview,forKey:"preview") }
+    }
+    @Published var style = Style(rawValue: UserDefaults.standard.integer(forKey:"style")) ?? .raw {
+        didSet { UserDefaults.standard.set(style.rawValue,forKey:"style") }
+    }
+    @Published var micOK = false
+    @Published var access = false
+    @Published var ai = false
+    @Published var bound = false
+    var target: Target?
+    var interaction: Any?
+    var activation: NSObjectProtocol?
+    var uninterrupted = false
+    var dismissal: Task<Void,Never>?
+    @Published var message = ""
+    var pending = ""
+    func watch() {
+        unwatch()
+        interaction = NSEvent.addGlobalMonitorForEvents(matching:[.keyDown,.leftMouseDown,.rightMouseDown,.otherMouseDown]) { [weak self] _ in
+            self?.uninterrupted = false
+        }
+        uninterrupted = interaction != nil
+        activation = NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.didActivateApplicationNotification,object:nil,queue:.main) { [weak self] _ in
+            Task { @MainActor in self?.uninterrupted = false }
+        }
+    }
+    func unwatch() {
+        if let interaction { NSEvent.removeMonitor(interaction); self.interaction = nil }
+        if let activation { NSWorkspace.shared.notificationCenter.removeObserver(activation); self.activation = nil }
+        uninterrupted = false
+    }
+    @objc func recover() {
+        guard phase == .idle, !pending.isEmpty else { return }
+        Paste.copy(pending)
+        pending = ""
+        menu.items[1].isHidden = true
+        toast("コピーしました")
+    }
+    func toast(_ value:String, keep:Bool = false) {
+        let saved = keep ? text : ""
+        reset()
+        if !saved.isEmpty {
+            pending = saved
+            menu.items[1].isHidden = false
+        }
+        message = value
+        display()
+        dismissal = Task {
+            try? await Task.sleep(for:.milliseconds(keep ? 4200 : 1500))
+            guard !Task.isCancelled else { return }
+            panel.orderOut(nil)
+            panel.contentView = nil
+            message = ""
+        }
+    }
+    var model: HaasTranscriber?
+    var mic: LiveMicrophone?
+    var task: Task<Void,Never>?
+    var previousTask: Task<Void,Never>?
+    var started = Date()
+    let keys = Keys()
+    let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    let menu = NSMenu()
+    let settings = NSWindow(contentRect: .zero, styleMask: [.titled,.closable,.miniaturizable], backing: .buffered, defer: false)
+    let panel = Floating(contentRect: .zero, styleMask: [.borderless,.nonactivatingPanel], backing: .buffered, defer: false)
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        settings.isReleasedWhenClosed = false
+        settings.title = "Kotoba"
+        settings.titlebarAppearsTransparent = true
+        settings.contentView = NSHostingView(rootView: SettingsView(c:self))
+        settings.setContentSize(NSSize(width:490,height:580))
+        settings.center()
+        panel.isReleasedWhenClosed = false
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.level = .floating
+        panel.hidesOnDeactivate = false
+        panel.isFloatingPanel = true
+        panel.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle]
+        let item = menu.addItem(withTitle:"録音を開始", action:#selector(toggle), keyEquivalent:"")
+        item.target = self
+        let recovery = menu.addItem(withTitle:"直前の文字起こしをコピー",action:#selector(recover),keyEquivalent:"")
+        recovery.target = self
+        recovery.isHidden = true
+        menu.addItem(withTitle:"設定…", action:#selector(showSettings), keyEquivalent:",").target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle:"Kotobaを終了", action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
+        status.menu = menu
+        keys.action = { [weak self] id in
+            if id == 1 { self?.toggle() } else { self?.cancel() }
+        }
+        bind(shortcut)
+        refresh()
+        if !micOK || !access || !bound || !UserDefaults.standard.bool(forKey:"opened") { showSettings() }
+        UserDefaults.standard.set(true,forKey:"opened")
+        Timer.scheduledTimer(withTimeInterval: 0.5, repeats:true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                if self.settings.isVisible { self.refresh() }
+                if self.phase == .capturing { self.seconds = max(0,Int(Date().timeIntervalSince(self.started))) }
+            }
+        }
+        load()
+    }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showSettings()
+        return true
+    }
+    func refresh() {
+        micOK = AVCaptureDevice.authorizationStatus(for:.audio) == .authorized
+        let trusted = AXIsProcessTrusted()
+        if trusted && !access && shortcut == 4 { bound = keys.bind(4) }
+        access = trusted
+        ai = Style.available
+    }
+    func bind(_ index: Int) {
+        bound = keys.bind(index)
+        shortcut = index
+        UserDefaults.standard.set(index,forKey:"shortcutV2")
+        updateMenu()
+    }
+    func updateMenu() {
+        let active = phase == .capturing
+        status.button?.image = NSImage(systemSymbolName:active ? "record.circle.fill" : "waveform",accessibilityDescription:"Kotoba")
+        status.button?.contentTintColor = active ? .systemRed : nil
+        menu.items.first?.title = (active ? "録音を終了" : "録音を開始") + "    " + Keys.choices[shortcut]
+    }
+    @objc func showSettings() {
+        refresh()
+        settings.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps:true)
+    }
+    func permission(_ microphone: Bool) {
+        if microphone && AVCaptureDevice.authorizationStatus(for:.audio) == .notDetermined {
+            AVCaptureDevice.requestAccess(for:.audio) { _ in }
+        } else {
+            let key = microphone ? "Microphone" : "Accessibility"
+            if !microphone { _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String:true] as CFDictionary) }
+            NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_"+key)!)
+        }
+    }
+    func load() {
+        phase = .loading
+        note = "音声モデルを準備中…"
+        Task {
+            do {
+                let dir = Bundle.main.resourceURL!.appendingPathComponent("Model")
+                #if arch(x86_64)
+                let asr = try await HaasTranscriber.load(directory:dir, computeUnits:.cpuOnly)
+                try await asr.prepare(windows:[512])
+                #else
+                let asr = try await HaasTranscriber.load(directory:dir, computeUnits:.cpuAndNeuralEngine)
+                try await asr.prepare(streaming:true)
+                #endif
+                model = asr
+                phase = .idle
+                note = "音声モデルの準備完了"
+            } catch {
+                phase = .failed
+                note = "読み込み失敗  \(error)"
+                showSettings()
+            }
+        }
+    }
+    func display(review: Bool = false) {
+        let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main!
+        let f = screen.visibleFrame
+        panel.ignoresMouseEvents = !review
+        let size = review ? NSSize(width:480,height:290) : NSSize(width:message.isEmpty ? 166 : 325,height:38)
+        if review {
+            panel.contentView = NSHostingView(rootView:Overlay(c:self,review:true).frame(width:size.width,height:size.height))
+        } else {
+            panel.contentView = NSHostingView(rootView:StatusToast(c:self).frame(width:size.width,height:size.height))
+        }
+        panel.setFrame(NSRect(x:f.midX-size.width/2,y:f.minY+30,width:size.width,height:size.height),display:true)
+        if review { panel.makeKeyAndOrderFront(nil) } else { panel.orderFrontRegardless() }
+    }
+    @objc func toggle() {
+        if phase == .capturing {
+            progress.total = mic?.stop().count ?? 0
+            phase = .decoding
+            updateMenu()
+            return
+        }
+        if phase == .review { display(review:true); return }
+        guard phase == .idle, let model else {
+            if phase == .loading || phase == .failed { showSettings() }
+            return
+        }
+        dismissal?.cancel()
+        panel.orderOut(nil)
+        message = ""
+        let dest = Target()
+        refresh()
+        guard micOK else { showSettings(); return }
+        if dest.secure { note = "パスワード欄では録音できません"; showSettings(); return }
+        target = dest
+        watch()
+        pending = ""
+        menu.items[1].isHidden = true
+        let recorder = LiveMicrophone()
+        recorder.onLevel = { [weak self, weak recorder] level in
+            DispatchQueue.main.async {
+                guard let self, let recorder, self.mic === recorder else { return }
+                self.bars.removeFirst()
+                self.bars.append(level)
+            }
+        }
+        do { try recorder.start(sampleRate:16000) }
+        catch { unwatch(); note = "マイクを開始できません。入力機器を確認してください。"; showSettings(); return }
+        mic = recorder
+        progress = TranscriptionProgress(estimate:progress.estimate)
+        seconds = 0
+        started = Date()
+        bars = Array(repeating:0,count:36)
+        text = ""
+        original = ""
+        phase = .capturing
+        keys.cancelKey(true)
+        updateMenu()
+        display()
+        let mode = style
+        let previous = previousTask
+        previousTask = nil
+        task = Task {
+            await previous?.value
+            guard !Task.isCancelled else { return }
+            do {
+                let raw = try await recognize(model,recorder).trimmingCharacters(in:.whitespacesAndNewlines)
+                try Task.checkCancellation()
+                mic = nil
+                text = raw
+                original = raw
+                guard !raw.isEmpty else { toast("音声を認識できませんでした"); return }
+                if mode != .raw {
+                    phase = .formatting
+                    do {
+                        let result = try await mode.apply(raw)
+                        try Task.checkCancellation()
+                        text = result
+                    } catch {
+                        if !Task.isCancelled { review("文章整形が使えないため、元の文字起こしを表示しています。") }
+                        return
+                    }
+                }
+                guard dest.matches(Target(),uninterrupted:uninterrupted) else {
+                    toast("入力先を確認できません。波形メニューからコピー",keep:true); return
+                }
+                if preview || text.contains(where: { $0.isNewline }) { review("入力先　"+dest.name) } else { await insert() }
+            } catch {
+                if Task.isCancelled { return }
+                if phase == .capturing { _ = recorder.stop() }
+                mic = nil
+                review("認識を中断しました。途中までの内容を確認してください。")
+            }
+        }
+    }
+    // Use the shortest offline window on Intel. Leave some future context
+    // when cutting continuous speech, and choose the quietest nearby boundary.
+    static func nextBlock(_ audio:[Float], final:Bool) -> Int {
+        if audio.count <= 80_000 { return final ? audio.count : 0 }
+        let prefix = Array(audio.prefix(80_000))
+        return splitAtQuietPoints(prefix,chunk:70_400,search:9_000,window:640)[0].count
+    }
+
+    func recognize(_ model:HaasTranscriber,_ recorder:LiveMicrophone) async throws -> String {
+        var offset = 0
+        #if arch(x86_64)
+        while true {
+            try Task.checkCancellation()
+            let last = phase != .capturing
+            let audio = recorder.audioSoFar()
+            let available = audio.count - offset
+            if available > 80_000 || last {
+                let data = Array(audio[offset..<min(offset+80_001,audio.count)])
+                let count = Self.nextBlock(data,final:last)
+                if count == 0 { break }
+                progress.begin(count)
+                let part = try await model.transcribe(Array(data.prefix(count)),mode:"verbatim")
+                try Task.checkCancellation()
+                progress.finish()
+                text += part
+                offset += count
+                if last && offset >= audio.count { break }
+            } else {
+                try await Task.sleep(for:.milliseconds(40))
+            }
+        }
+        return text
+        #else
+        let stream = try model.makeStreamSession(mode:"verbatim")
+        let chunk = stream.chunkFrames * stream.samplesPerFrame
+        while true {
+            try Task.checkCancellation()
+            let last = phase != .capturing
+            let samples = recorder.audioSince(offset)
+            offset += samples.count
+            try stream.push(samples)
+            while stream.ready {
+                progress.begin(chunk)
+                _ = try await stream.step()
+                try Task.checkCancellation()
+                progress.finish()
+            }
+            if last { break }
+            try await Task.sleep(for:.milliseconds(40))
+        }
+        progress.begin(max(0,offset-progress.completed))
+        let result = try await stream.flush()
+        try Task.checkCancellation()
+        progress.finish()
+        return result
+        #endif
+    }
+    func review(_ reason:String) {
+        unwatch()
+        phase = .review
+        note = reason
+        updateMenu()
+        display(review:true)
+    }
+    func insert() async {
+        guard let target, phase != .pasting, !text.isEmpty else { return }
+        let wasReview = phase == .review
+        if wasReview { panel.orderOut(nil) }
+        phase = .pasting
+        keys.cancelKey(false)
+        if wasReview { try? await Task.sleep(for:.milliseconds(160)) }
+        guard target.matches(Target(),uninterrupted:uninterrupted) else {
+            toast("入力先が変わりました。波形メニューからコピー",keep:true)
+            return
+        }
+        if await Paste.insert(text,into:target,uninterrupted:uninterrupted) { reset() }
+        else {
+            toast("入力結果をご確認ください。波形メニューからコピー",keep:true)
+        }
+    }
+    func cancel() {
+        guard phase != .pasting else { return }
+        if phase == .capturing { _ = mic?.stop() }
+        previousTask = task
+        task?.cancel()
+        reset()
+    }
+    func reset() {
+        unwatch()
+        dismissal?.cancel()
+        message = ""
+        keys.cancelKey(false)
+        panel.orderOut(nil)
+        panel.contentView = nil
+        task = nil
+        mic = nil
+        target = nil
+        text = ""
+        original = ""
+        note = "音声モデルの準備完了"
+        phase = .idle
+        updateMenu()
+    }
+}
