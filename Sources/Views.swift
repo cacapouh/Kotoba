@@ -4,6 +4,7 @@ private let mint = Color(red:0.26,green:0.89,blue:0.74)
 private let ink = Color(red:0.055,green:0.11,blue:0.16)
 
 struct SettingsView: View {
+    @State private var editingTerms = false
     @ObservedObject var c: Controller
     var body: some View {
         VStack(spacing:0) {
@@ -23,6 +24,11 @@ struct SettingsView: View {
                     }
                     if !c.bound { Text("使用中のキーです。別の組み合わせを選んでください。").foregroundStyle(.orange) }
                     Toggle("入力前に内容を確認する",isOn:$c.preview)
+                    HStack {
+                        Toggle("開発用語の辞書を使う",isOn:$c.useTerms)
+                        Spacer()
+                        Button("辞書を編集…") { editingTerms = true }
+                    }
                     Picker("文章整形",selection:$c.style) {
                         ForEach(Style.allCases,id:\.rawValue) { mode in
                             Text(mode.label).tag(mode).disabled(mode != .raw && !c.ai)
@@ -54,6 +60,7 @@ struct SettingsView: View {
                 Button("閉じる"){c.settings.close()}.keyboardShortcut(.defaultAction)
             }.padding([.horizontal,.bottom],22)
         }.frame(width:490,height:580)
+        .sheet(isPresented:$editingTerms) { EditTerms(c:c, draft:c.termsList) }
     }
     func permission(_ title:String, _ symbol:String, _ ok:Bool, _ microphone:Bool) -> some View {
         HStack {
@@ -160,5 +167,34 @@ struct StatusToast: View {
         .background(ink.opacity(0.93),in:Capsule())
         .overlay(Capsule().strokeBorder(.white.opacity(0.16)))
         .environment(\.colorScheme,.dark)
+    }
+}
+
+
+private struct EditTerms: View {
+    @ObservedObject var c: Controller
+    @State var draft: String
+    @State private var invalid = false
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        VStack(alignment:.leading,spacing:12) {
+            Text("開発用語の辞書").font(.title2.bold())
+            Text("1行に1語、表記と読みを入力してください。複数の読みは「、」で区切ります。")
+            Text("例　GitHub=ギットハブ、ギットハヴ").foregroundStyle(.secondary)
+            TextEditor(text:$draft).font(.system(size:14,design:.monospaced))
+                .padding(6).background(.background,in:RoundedRectangle(cornerRadius:8))
+                .overlay(RoundedRectangle(cornerRadius:8).stroke(.secondary.opacity(0.3)))
+            if invalid { Text("表記を確認してください。200行以内、1行200文字までです。").foregroundStyle(.orange) }
+            HStack {
+                Button("標準の辞書に戻す") { draft = Terms.defaults; invalid = false }
+                Spacer()
+                Button("キャンセル"){ dismiss() }.keyboardShortcut(.cancelAction)
+                Button("保存") {
+                    guard (try? Terms(draft)) != nil else { invalid = true; return }
+                    c.termsList = draft
+                    dismiss()
+                }.buttonStyle(.borderedProminent)
+            }
+        }.padding(22).frame(width:485,height:460)
     }
 }

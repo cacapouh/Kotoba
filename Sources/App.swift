@@ -60,6 +60,12 @@ struct TranscriptionProgress {
     @Published var style = Style(rawValue: UserDefaults.standard.integer(forKey:"style")) ?? .raw {
         didSet { UserDefaults.standard.set(style.rawValue,forKey:"style") }
     }
+    @Published var useTerms = UserDefaults.standard.object(forKey:"useTerms") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(useTerms, forKey:"useTerms") }
+    }
+    @Published var termsList = UserDefaults.standard.string(forKey:"termsList") ?? Terms.defaults {
+        didSet { UserDefaults.standard.set(termsList, forKey:"termsList") }
+    }
     @Published var micOK = false
     @Published var access = false
     @Published var ai = false
@@ -278,24 +284,25 @@ struct TranscriptionProgress {
         updateMenu()
         display()
         let mode = style
+        let terms = useTerms ? try? Terms(termsList) : nil
         let previous = previousTask
         previousTask = nil
         task = Task {
             await previous?.value
             guard !Task.isCancelled else { return }
             do {
-                let raw = try await recognize(model,recorder).trimmingCharacters(in:.whitespacesAndNewlines)
+                let raw = try await recognize(model,recorder,vocabulary:model.supportsVocabulary ? terms?.vocabulary : nil).trimmingCharacters(in:.whitespacesAndNewlines)
                 try Task.checkCancellation()
                 mic = nil
-                text = raw
+                text = terms?.format(raw) ?? raw
                 original = raw
                 guard !raw.isEmpty else { toast("音声を認識できませんでした"); return }
                 if mode != .raw {
                     phase = .formatting
                     do {
-                        let result = try await mode.apply(raw)
+                        let result = try await mode.apply(text)
                         try Task.checkCancellation()
-                        text = result
+                        text = terms?.format(result) ?? result
                     } catch {
                         if !Task.isCancelled { review("文章整形が使えないため、元の文字起こしを表示しています。") }
                         return
@@ -325,7 +332,7 @@ struct TranscriptionProgress {
         return splitAtQuietPoints(prefix,chunk:70_400,search:9_000,window:640)[0].count
     }
 
-    func recognize(_ model:HaasTranscriber,_ recorder:LiveMicrophone) async throws -> String {
+    func recognize(_ model:HaasTranscriber,_ recorder:LiveMicrophone,vocabulary:Vocabulary?) async throws -> String {
         var offset = 0
         #if arch(x86_64)
         while true {
@@ -338,7 +345,7 @@ struct TranscriptionProgress {
                 let count = Self.nextBlock(data,final:last)
                 if count == 0 { break }
                 progress.begin(count)
-                let part = try await model.transcribe(Array(data.prefix(count)),mode:"verbatim")
+                let part = try await model.transcribe(Array(data.prefix(count)),mode:"verbatim",vocabulary:vocabulary)
                 try Task.checkCancellation()
                 progress.finish()
                 text += part
@@ -350,7 +357,7 @@ struct TranscriptionProgress {
         }
         return text
         #else
-        let stream = try model.makeStreamSession(mode:"verbatim")
+        let stream = try model.makeStreamSession(mode:"verbatim",vocabulary:vocabulary)
         let chunk = stream.chunkFrames * stream.samplesPerFrame
         while true {
             try Task.checkCancellation()

@@ -5,6 +5,18 @@ import SwiftUI
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
         let c = Controller()
+        let terms = try Terms(Terms.defaults)
+        precondition(terms.format("vsコードでgithを開く。") == "VS CodeでGitHubを開く。")
+        precondition(terms.format("このギターブリポストリをパブリックにする") == "このGitHubリポジトリをパブリックにする")
+        precondition(terms.format("ギターを弾く。ギターブランド") == "ギターを弾く。ギターブランド")
+        precondition(terms.format("ギットハブのリポストリ") == "GitHubのリポジトリ")
+        precondition(terms.format("ブイエスコードでgithubを開く") == "VS CodeでGitHubを開く")
+        let literal = "https://github.com/me/github と `github` と git status"
+        precondition(terms.format(literal) == literal)
+        let custom = try Terms("MyKit＝マイキット、まいきっと")
+        precondition(custom.format("マイキットを開く") == "MyKitを開く")
+        precondition(custom.format("ギターブリポストリ") == "ギターブリポストリ")
+        print("OK: technical terminology, code, custom readings, unrelated guitar")
         let settings = NSHostingView(rootView:SettingsView(c:c))
         precondition(settings.fittingSize == NSSize(width:490,height:580))
         var taps = DoubleCommand()
