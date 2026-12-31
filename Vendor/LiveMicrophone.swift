@@ -1,52 +1,93 @@
-// The microphone, read live for TranscribeView.swift: captures audio at the model's sample
-// rate (mono float32) and emits audio levels every 40 ms for the waveform. Add this file
-// alongside TranscribeView.swift in an iOS app (included in the `haas-coreml-app` target).
-
+// Modified by Kotoba: use a microphone-only AVCaptureSession, select the
+// input per recording, and handle interruption without rerouting system audio.
+// Adapted from Third Intelligence's LiveMicrophone.swift (Apache-2.0).
 import AVFoundation
+import CoreAudio
 
-final class LiveMicrophone: @unchecked Sendable {
-    /// Called on an audio thread with the level of every 40 ms of audio: 0 for silence to 1
-    /// for loud. Set it before `start`.
+struct MicChoice: Equatable, Identifiable {
+    let id: String
+    let name: String
+    let transport: UInt32
+    var bluetooth: Bool {
+        transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE
+    }
+    static func devices() -> [MicChoice] {
+        AVCaptureDevice.DiscoverySession(deviceTypes:[.microphone,.external],mediaType:.audio,position:.unspecified)
+            .devices.filter { $0.hasMediaType(.audio) && $0.isConnected }
+            .map { MicChoice(id:$0.uniqueID,name:$0.localizedName,transport:UInt32(bitPattern:$0.transportType)) }
+    }
+    static func resolve(_ devices:[MicChoice],selected:String,system:String?,meeting:Bool) -> MicChoice? {
+        let builtIn = devices.first { $0.transport == kAudioDeviceTransportTypeBuiltIn }
+        let current = devices.first { $0.id == system }
+        if !selected.isEmpty {
+            guard let requested = devices.first(where:{ $0.id == selected }) else { return nil }
+            return meeting && requested.bluetooth ? builtIn : requested
+        }
+        if meeting, let builtIn { return builtIn }
+        if let current, !current.bluetooth { return current }
+        return builtIn ?? (meeting ? nil : current)
+    }
+}
+
+final class LiveMicrophone: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
     var onLevel: ((Float) -> Void)?
-
-    private let engine = AVAudioEngine()
-    // The tap appends on an audio thread while the app reads the audio so far.
+    var onFailure: (() -> Void)?
+    private let session = AVCaptureSession()
+    private let output = AVCaptureAudioDataOutput()
+    private let audioQueue = DispatchQueue(label:"jp.kotoba.microphone",qos:.userInitiated)
     private let lock = NSLock()
     private var samples: [Float] = []
-    // Used on the audio thread only. Made from the first buffer's format, which can differ
-    // from take to take (a headset plugged in between them).
     private var converter: AVAudioConverter?
-    private var format: AVAudioFormat?
+    private let format = AVAudioFormat(standardFormatWithSampleRate:16000,channels:1)!
+    private var observers: [NSObjectProtocol] = []
 
-    func start(sampleRate: Int) throws {
-        guard let format = AVAudioFormat(
-            commonFormat: .pcmFormatFloat32, sampleRate: Double(sampleRate), channels: 1, interleaved: false)
-        else { throw NSError(domain: "LiveMicrophone", code: 1) }
-        self.format = format
-        converter = nil
-        lock.withLock { samples.removeAll(keepingCapacity: true) }
-        let input = engine.inputNode
-        guard input.outputFormat(forBus: 0).sampleRate > 0 else {
-            throw NSError(domain: "LiveMicrophone", code: 2,
-                          userInfo: [NSLocalizedDescriptionKey: "no microphone input"])
+    func start(sampleRate: Int, deviceID:String) throws {
+        guard let device = AVCaptureDevice(uniqueID:deviceID), device.isConnected,
+              device.hasMediaType(.audio), !device.isSuspended,
+              Double(sampleRate) == format.sampleRate
+        else { throw CocoaError(.fileNoSuchFile) }
+        let input = try AVCaptureDeviceInput(device:device)
+        guard session.canAddInput(input) else { throw CocoaError(.featureUnsupported) }
+        session.addInput(input)
+        guard session.canAddOutput(output) else { throw CocoaError(.featureUnsupported) }
+        session.addOutput(output)
+        output.setSampleBufferDelegate(self,queue:audioQueue)
+        let center = NotificationCenter.default
+        for (name,object) in [(AVCaptureSession.runtimeErrorNotification,session as AnyObject),
+                              (AVCaptureSession.wasInterruptedNotification,session as AnyObject),
+                              (AVCaptureDevice.wasDisconnectedNotification,device as AnyObject)] {
+            observers.append(center.addObserver(forName:name,object:object,queue:nil) { [weak self] _ in self?.onFailure?() })
         }
-        input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
-            self?.append(buffer)
-        }
-        engine.prepare()
-        do {
-            try engine.start()
-        } catch {
-            input.removeTap(onBus: 0)  // a second tap on the bus would raise
-            throw error
-        }
+        session.startRunning()
+        guard session.isRunning else { _ = stop(); throw CocoaError(.featureUnsupported) }
     }
 
-    /// Stops listening; returns the whole recording.
     func stop() -> [Float] {
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
+        for token in observers { NotificationCenter.default.removeObserver(token) }
+        observers.removeAll()
+        output.setSampleBufferDelegate(nil,queue:nil)
+        if session.isRunning { session.stopRunning() }
+        audioQueue.sync {}
+        for input in session.inputs { session.removeInput(input) }
         return audioSoFar()
+    }
+
+    func captureOutput(_ output:AVCaptureOutput, didOutput sampleBuffer:CMSampleBuffer, from connection:AVCaptureConnection) {
+        consume(sampleBuffer)
+    }
+
+    func consume(_ sampleBuffer:CMSampleBuffer) {
+        let count = CMSampleBufferGetNumSamples(sampleBuffer)
+        guard count > 0, let description = CMSampleBufferGetFormatDescription(sampleBuffer),
+              let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(description),
+              asbd.pointee.mFormatID == kAudioFormatLinearPCM,
+              let source = AVAudioFormat(streamDescription:asbd),
+              let pcm = AVAudioPCMBuffer(pcmFormat:source,frameCapacity:AVAudioFrameCount(count))
+        else { onFailure?(); return }
+        pcm.frameLength = AVAudioFrameCount(count)
+        guard CMSampleBufferCopyPCMDataIntoAudioBufferList(sampleBuffer,at:0,frameCount:Int32(count),into:pcm.mutableAudioBufferList) == noErr
+        else { onFailure?(); return }
+        append(pcm)
     }
 
     func audioSoFar() -> [Float] { lock.withLock { samples } }
@@ -60,7 +101,6 @@ final class LiveMicrophone: @unchecked Sendable {
     }
 
     private func append(_ buffer: AVAudioPCMBuffer) {
-        guard let format else { return }
         if converter?.inputFormat != buffer.format {
             converter = AVAudioConverter(from: buffer.format, to: format)
         }

@@ -45,7 +45,7 @@ struct TranscriptionProgress {
 }
 
 @MainActor final class Controller: NSObject, NSApplicationDelegate, ObservableObject {
-    enum Phase { case loading, idle, capturing, decoding, formatting, review, pasting, failed }
+    enum Phase { case loading, idle, starting, capturing, decoding, formatting, review, pasting, failed }
     @Published var phase = Phase.loading
     @Published var note = "音声モデルを準備中…"
     @Published var text = ""
@@ -65,6 +65,34 @@ struct TranscriptionProgress {
     }
     @Published var termsList = UserDefaults.standard.string(forKey:"termsList") ?? Terms.defaults {
         didSet { UserDefaults.standard.set(termsList, forKey:"termsList") }
+    }
+    @Published var playStartSound = UserDefaults.standard.object(forKey:"playStartSound") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(playStartSound,forKey:"playStartSound") }
+    }
+    private let startSound: NSSound? = {
+        let sound = NSSound(named:NSSound.Name("Tink")) ?? NSSound(named:NSSound.Name("Pop"))
+        sound?.volume = 0.32
+        return sound
+    }()
+    @Published var requestingMic = false
+    @Published var requestedAccess = false
+    private var waitingForMicSettings = false
+    @Published var meeting = UserDefaults.standard.bool(forKey:"meeting") {
+        didSet {
+            UserDefaults.standard.set(meeting,forKey:"meeting")
+            meetingItem.state = meeting ? .on : .off
+        }
+    }
+    @Published var inputID = UserDefaults.standard.string(forKey:"inputID") ?? "" {
+        didSet { UserDefaults.standard.set(inputID,forKey:"inputID") }
+    }
+    @Published var devices = [MicChoice]()
+    let meetingItem = NSMenuItem(title:"会議モード",action:#selector(toggleMeeting),keyEquivalent:"")
+    @objc func toggleMeeting() { if canChangeInput { meeting.toggle() } }
+    var canChangeInput:Bool { phase != .starting && phase != .capturing }
+    func refreshDevices() {
+        let choices = MicChoice.devices()
+        if choices != devices { devices = choices }
     }
     @Published var micOK = false
     @Published var access = false
@@ -127,11 +155,12 @@ struct TranscriptionProgress {
     let settings = NSWindow(contentRect: .zero, styleMask: [.titled,.closable,.miniaturizable], backing: .buffered, defer: false)
     let panel = Floating(contentRect: .zero, styleMask: [.borderless,.nonactivatingPanel], backing: .buffered, defer: false)
     func applicationDidFinishLaunching(_ notification: Notification) {
+        refreshDevices()
         settings.isReleasedWhenClosed = false
         settings.title = "Kotoba"
         settings.titlebarAppearsTransparent = true
         settings.contentView = NSHostingView(rootView: SettingsView(c:self))
-        settings.setContentSize(NSSize(width:490,height:580))
+        settings.setContentSize(NSSize(width:500,height:680))
         settings.center()
         panel.isReleasedWhenClosed = false
         panel.isOpaque = false
@@ -146,6 +175,9 @@ struct TranscriptionProgress {
         let recovery = menu.addItem(withTitle:"直前の文字起こしをコピー",action:#selector(recover),keyEquivalent:"")
         recovery.target = self
         recovery.isHidden = true
+        meetingItem.target = self
+        meetingItem.state = meeting ? .on : .off
+        menu.addItem(meetingItem)
         menu.addItem(withTitle:"設定…", action:#selector(showSettings), keyEquivalent:",").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle:"Kotobaを終了", action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
@@ -172,6 +204,10 @@ struct TranscriptionProgress {
     }
     func refresh() {
         micOK = AVCaptureDevice.authorizationStatus(for:.audio) == .authorized
+        if waitingForMicSettings && micOK {
+            waitingForMicSettings = false
+            if settings.isVisible { presentSettings() }
+        }
         let trusted = AXIsProcessTrusted()
         if trusted && !access && shortcut == 4 { bound = keys.bind(4) }
         access = trusted
@@ -189,19 +225,44 @@ struct TranscriptionProgress {
         status.button?.contentTintColor = active ? .systemRed : nil
         menu.items.first?.title = (active ? "録音を終了" : "録音を開始") + "    " + Keys.choices[shortcut]
     }
-    @objc func showSettings() {
-        refresh()
-        settings.makeKeyAndOrderFront(nil)
+    private func presentSettings() {
         NSApp.activate(ignoringOtherApps:true)
+        settings.makeKeyAndOrderFront(nil)
+        settings.orderFrontRegardless()
+    }
+    @objc func showSettings() {
+        refreshDevices()
+        refresh()
+        presentSettings()
+    }
+    func applicationDidBecomeActive(_ notification: Notification) {
+        if settings.isVisible { refreshDevices() }
     }
     func permission(_ microphone: Bool) {
+        guard !requestingMic else { return }
         if microphone && AVCaptureDevice.authorizationStatus(for:.audio) == .notDetermined {
-            AVCaptureDevice.requestAccess(for:.audio) { _ in }
-        } else {
-            let key = microphone ? "Microphone" : "Accessibility"
-            if !microphone { _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String:true] as CFDictionary) }
-            NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_"+key)!)
+            requestingMic = true
+            presentSettings()
+            AVCaptureDevice.requestAccess(for:.audio) { [weak self] _ in
+                Task { @MainActor in
+                    try? await Task.sleep(for:.milliseconds(180))
+                    guard let self else { return }
+                    self.requestingMic = false
+                    self.refresh()
+                    if self.settings.isVisible { self.presentSettings() }
+                }
+            }
+            return
         }
+        waitingForMicSettings = microphone
+        // Open just one system surface. Never raise our window above the privacy prompt.
+        let key = microphone ? "Microphone" : "Accessibility"
+        if !microphone && !requestedAccess {
+            requestedAccess = true
+            _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String:true] as CFDictionary)
+            return
+        }
+        NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_"+key)!)
     }
     func load() {
         phase = .loading
@@ -240,6 +301,7 @@ struct TranscriptionProgress {
         if review { panel.makeKeyAndOrderFront(nil) } else { panel.orderFrontRegardless() }
     }
     @objc func toggle() {
+        if phase == .starting { cancel(); return }
         if phase == .capturing {
             progress.total = mic?.stop().count ?? 0
             phase = .decoding
@@ -270,9 +332,37 @@ struct TranscriptionProgress {
                 self.bars.append(level)
             }
         }
-        do { try recorder.start(sampleRate:16000) }
-        catch { unwatch(); note = "マイクを開始できません。入力機器を確認してください。"; showSettings(); return }
+        refreshDevices()
+        guard let choice = MicChoice.resolve(devices,selected:inputID,
+                system:AVCaptureDevice.default(for:.audio)?.uniqueID,meeting:meeting) else {
+            toast("使えるマイクがありません。設定で選択してください")
+            return
+        }
         mic = recorder
+        phase = .starting
+        keys.cancelKey(true)
+        display()
+        recorder.onFailure = { [weak self, weak recorder] in
+            DispatchQueue.main.async {
+                guard let self, let recorder, self.mic === recorder, self.phase == .capturing else { return }
+                self.cancel()
+                self.toast("マイクが切断または中断されました")
+            }
+        }
+        Task {
+            do {
+                try await Task.detached(priority:.userInitiated) {
+                    try recorder.start(sampleRate:16000,deviceID:choice.id)
+                }.value
+            } catch {
+                if self.mic === recorder { toast("マイクを開始できません。設定をご確認ください") }
+                return
+            }
+            guard self.mic === recorder, self.phase == .starting else { _ = recorder.stop(); return }
+            beginRecording(model,recorder,dest)
+        }
+    }
+    private func beginRecording(_ model:HaasTranscriber,_ recorder:LiveMicrophone,_ dest:Target) {
         progress = TranscriptionProgress(estimate:progress.estimate)
         seconds = 0
         started = Date()
@@ -280,9 +370,15 @@ struct TranscriptionProgress {
         text = ""
         original = ""
         phase = .capturing
-        keys.cancelKey(true)
+        if playStartSound && !meeting {
+            if let startSound {
+                if startSound.isPlaying { startSound.stop() }
+                startSound.play()
+            } else {
+                NSSound.beep()
+            }
+        }
         updateMenu()
-        display()
         let mode = style
         let terms = useTerms ? try? Terms(termsList) : nil
         let previous = previousTask

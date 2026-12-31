@@ -11,7 +11,7 @@ app=dist/Kotoba.app
 res=$app/Contents/Resources
 mkdir -p "$res" "$app/Contents/MacOS"
 cp Info.plist "$app/Contents/"
-cp .build/Kotoba.icns Vendor/LICENSE NOTICE.txt "$res/"
+cp .build/Kotoba.icns Vendor/LICENSE NOTICE.txt Examples/engineering.csv "$res/"
 cp Vendor/HaasCoreML/PrivacyInfo.xcprivacy "$res/"
 /usr/libexec/PlistBuddy -c 'Add :NSPrivacyAccessedAPITypes:2 dict' -c 'Add :NSPrivacyAccessedAPITypes:2:NSPrivacyAccessedAPIType string NSPrivacyAccessedAPICategoryUserDefaults' -c 'Add :NSPrivacyAccessedAPITypes:2:NSPrivacyAccessedAPITypeReasons array' -c 'Add :NSPrivacyAccessedAPITypes:2:NSPrivacyAccessedAPITypeReasons:0 string CA92.1' "$res/PrivacyInfo.xcprivacy"
 ditto .model "$res/Model"

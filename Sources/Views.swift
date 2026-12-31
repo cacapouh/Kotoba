@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 private let mint = Color(red:0.26,green:0.89,blue:0.74)
 private let ink = Color(red:0.055,green:0.11,blue:0.16)
@@ -13,7 +14,7 @@ struct SettingsView: View {
                     .frame(width:58,height:58).background(ink,in:RoundedRectangle(cornerRadius:16))
                 VStack(alignment:.leading,spacing:4) {
                     Text("Kotoba").font(.system(size:25,weight:.bold,design:.rounded))
-                    Text("Macの中だけで動く、日本語の音声入力").foregroundStyle(.secondary)
+                    Text("日本人エンジニアのための音声入力").foregroundStyle(.secondary)
                 }
                 Spacer()
             }.padding(.horizontal,24).padding(.vertical,18)
@@ -23,6 +24,22 @@ struct SettingsView: View {
                         ForEach(Keys.choices.indices,id:\.self) { i in Text(Keys.choices[i]).tag(i) }
                     }
                     if !c.bound { Text("使用中のキーです。別の組み合わせを選んでください。").foregroundStyle(.orange) }
+                    Toggle("会議モード",isOn:$c.meeting).disabled(!c.canChangeInput)
+                    Picker("Kotobaのマイク",selection:$c.inputID) {
+                        Text(c.meeting ? "自動（内蔵マイク優先）" : "自動（Bluetoothを回避）").tag("")
+                        ForEach(c.devices) { device in
+                            Text(device.name).tag(device.id).disabled(c.meeting && device.bluetooth)
+                        }
+                        if !c.inputID.isEmpty && !c.devices.contains(where: { $0.id == c.inputID }) {
+                            Text("未接続").tag(c.inputID)
+                        }
+                    }.disabled(!c.canChangeInput)
+                    if c.meeting {
+                        Text("開始音を止め、Bluetoothマイクの使用を避けます。会議アプリのミュートは変えません。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Toggle("録音開始時に音を鳴らす",isOn:$c.playStartSound)
+                    }
                     Toggle("入力前に内容を確認する",isOn:$c.preview)
                     HStack {
                         Toggle("開発用語の辞書を使う",isOn:$c.useTerms)
@@ -41,7 +58,11 @@ struct SettingsView: View {
                     permission("マイク", "mic", c.micOK, true)
                     permission("アクセシビリティ", "keyboard", c.access, false)
                 } header: { Text("アクセス許可") } footer: {
-                    Text("入力欄にカーソルを置いて録音を開始。終了も同じ操作です。Escで取り消せます。")
+                    if c.micOK && !c.access {
+                        Text("次はアクセシビリティを許可します。システム設定でKotobaをオンにしてください。")
+                    } else {
+                        Text("入力欄にカーソルを置いて録音を開始。終了も同じ操作です。Escで取り消せます。")
+                    }
                 }
                 Section {
                     HStack {
@@ -59,7 +80,7 @@ struct SettingsView: View {
                 Spacer()
                 Button("閉じる"){c.settings.close()}.keyboardShortcut(.defaultAction)
             }.padding([.horizontal,.bottom],22)
-        }.frame(width:490,height:580)
+        }.frame(width:500,height:680)
         .sheet(isPresented:$editingTerms) { EditTerms(c:c, draft:c.termsList) }
     }
     func permission(_ title:String, _ symbol:String, _ ok:Bool, _ microphone:Bool) -> some View {
@@ -67,7 +88,10 @@ struct SettingsView: View {
             Label(title,systemImage:symbol)
             Spacer()
             if ok { Label("許可済み",systemImage:"checkmark.circle.fill").foregroundStyle(.green) }
-            else { Button("許可する"){c.permission(microphone)} }
+            else if microphone && c.requestingMic { ProgressView().controlSize(.small) }
+            else if !microphone && (c.micOK || c.requestedAccess) {
+                Button(c.requestedAccess ? "システム設定を開く…" : "アクセシビリティを許可…"){ c.permission(false) }.buttonStyle(.borderedProminent)
+            } else { Button("許可する"){c.permission(microphone)}.disabled(c.requestingMic) }
         }
     }
 }
@@ -159,7 +183,7 @@ struct StatusToast: View {
                 }
             } else {
                 ProgressView().controlSize(.small)
-                Text(c.phase == .formatting ? "整形中…" : "入力中…")
+                Text(c.phase == .starting ? "マイク準備中…" : c.phase == .formatting ? "整形中…" : "入力中…")
             }
         }
         .font(.system(size:12,weight:.medium)).foregroundStyle(.white)
@@ -175,16 +199,22 @@ private struct EditTerms: View {
     @ObservedObject var c: Controller
     @State var draft: String
     @State private var invalid = false
+    @State private var pendingImport: TermImport?
+    @State private var importError: String?
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         VStack(alignment:.leading,spacing:12) {
-            Text("開発用語の辞書").font(.title2.bold())
+            HStack {
+                Text("開発用語の辞書").font(.title2.bold())
+                Spacer()
+                Button("CSVを読み込む…", action:selectCSV)
+            }
             Text("1行に1語、表記と読みを入力してください。複数の読みは「、」で区切ります。")
-            Text("例　GitHub=ギットハブ、ギットハヴ").foregroundStyle(.secondary)
+            Text("編集欄の例　GitHub=ギットハブ、ギットハヴ").foregroundStyle(.secondary)
             TextEditor(text:$draft).font(.system(size:14,design:.monospaced))
                 .padding(6).background(.background,in:RoundedRectangle(cornerRadius:8))
                 .overlay(RoundedRectangle(cornerRadius:8).stroke(.secondary.opacity(0.3)))
-            if invalid { Text("表記を確認してください。200行以内、1行200文字までです。").foregroundStyle(.orange) }
+            if invalid { Text("表記を確認してください。500行以内、1行200文字までです。").foregroundStyle(.orange) }
             HStack {
                 Button("標準の辞書に戻す") { draft = Terms.defaults; invalid = false }
                 Spacer()
@@ -195,6 +225,50 @@ private struct EditTerms: View {
                     dismiss()
                 }.buttonStyle(.borderedProminent)
             }
-        }.padding(22).frame(width:485,height:460)
+        }.padding(22).frame(width:510,height:490)
+        .alert("CSVを読み込めません",isPresented:Binding(get:{importError != nil},set:{if !$0 { importError = nil }})) {
+            Button("閉じる",role:.cancel) {}
+        } message: { Text(importError ?? "") }
+        .sheet(item:$pendingImport) { plan in
+            VStack(alignment:.leading,spacing:12) {
+                Text("読み込む用語を確認").font(.title2.bold())
+                Text("新規 \(plan.created)語　読みの追加 \(plan.updated)語　重複 \(plan.skipped)行")
+                if !plan.conflicts.isEmpty {
+                    Text("既存の表記を優先し、競合した読みを除外しました。").foregroundStyle(.orange)
+                }
+                ScrollView {
+                    VStack(alignment:.leading,spacing:10) {
+                        if !plan.conflicts.isEmpty {
+                            Text(plan.conflicts.joined(separator:"\n")).foregroundStyle(.orange)
+                        }
+                        Text(plan.changes.isEmpty ? "追加できる用語はありません。" : plan.changes.joined(separator:"\n"))
+                            .textSelection(.enabled)
+                    }.frame(maxWidth:.infinity,alignment:.leading)
+                }.padding(10).background(.background,in:RoundedRectangle(cornerRadius:8))
+                Text("編集欄で「保存」を押すまで辞書は変更されません。").foregroundStyle(.secondary)
+                HStack {
+                    Spacer()
+                    Button("キャンセル"){ pendingImport = nil }.keyboardShortcut(.cancelAction)
+                    Button("編集欄に反映"){
+                        draft = plan.merged
+                        invalid = false
+                        pendingImport = nil
+                    }.buttonStyle(.borderedProminent).disabled(plan.changes.isEmpty)
+                }
+            }.padding(20).frame(width:475,height:420)
+        }
+    }
+
+    private func selectCSV() {
+        let picker = NSOpenPanel()
+        picker.allowedContentTypes = [.commaSeparatedText]
+        picker.allowsMultipleSelection = false
+        picker.canChooseDirectories = false
+        picker.prompt = "読み込む"
+        picker.message = "1列目に表記、2列目に読みを記入したCSVを選択してください。"
+        guard picker.runModal() == .OK, let url = picker.url else { return }
+        do {
+            pendingImport = try TermImport(csv:TermImport.read(url),draft:draft)
+        } catch { importError = error.localizedDescription }
     }
 }

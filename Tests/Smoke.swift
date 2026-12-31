@@ -1,11 +1,57 @@
+import AVFoundation
+import CoreAudio
 import AppKit
 import SwiftUI
 @main struct Smoke {
     @MainActor static func main() async throws {
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
+        let bt = MicChoice(id:"bt",name:"headset",transport:kAudioDeviceTransportTypeBluetooth)
+        let internalMic = MicChoice(id:"in",name:"built-in",transport:kAudioDeviceTransportTypeBuiltIn)
+        let usb = MicChoice(id:"usb",name:"external",transport:kAudioDeviceTransportTypeUSB)
+        let devices = [bt,internalMic,usb]
+        precondition(MicChoice.resolve(devices,selected:"",system:"bt",meeting:false) == internalMic)
+        precondition(MicChoice.resolve(devices,selected:"usb",system:"bt",meeting:true) == usb)
+        precondition(MicChoice.resolve(devices,selected:"bt",system:"bt",meeting:true) == internalMic)
+        precondition(MicChoice.resolve([bt],selected:"",system:"bt",meeting:true) == nil)
+        precondition(MicChoice.resolve(devices,selected:"missing",system:"bt",meeting:true) == nil)
+        print("OK: input routing, Bluetooth avoidance and missing microphone")
+        let stereo = AVAudioFormat(standardFormatWithSampleRate:48000,channels:2)!
+        let pcm = AVAudioPCMBuffer(pcmFormat:stereo,frameCapacity:4800)!
+        pcm.frameLength = 4800
+        for channel in 0..<2 {
+            for i in 0..<4800 { pcm.floatChannelData![channel][i] = sin(Float(i)*0.1) }
+        }
+        var sample: CMSampleBuffer?
+        precondition(CMAudioSampleBufferCreateWithPacketDescriptions(allocator:kCFAllocatorDefault,
+            dataBuffer:nil,dataReady:false,makeDataReadyCallback:nil,refcon:nil,
+            formatDescription:stereo.formatDescription,sampleCount:4800,presentationTimeStamp:.zero,
+            packetDescriptions:nil,sampleBufferOut:&sample) == noErr)
+        precondition(CMSampleBufferSetDataBufferFromAudioBufferList(sample!,blockBufferAllocator:kCFAllocatorDefault,
+            blockBufferMemoryAllocator:kCFAllocatorDefault,flags:0,bufferList:pcm.audioBufferList) == noErr)
+        precondition(CMSampleBufferSetDataReady(sample!) == noErr)
+        let recorder = LiveMicrophone()
+        // The resampler buffers some frames internally, especially at startup.
+        for _ in 0..<10 { recorder.consume(sample!) }
+        let mono = recorder.audioSoFar()
+        precondition((15500...16000).contains(mono.count) && mono.contains { $0 > 0.5 })
+        print("OK: 48 kHz stereo to 16 kHz mono")
         let c = Controller()
         let terms = try Terms(Terms.defaults)
+        precondition(terms.vocabulary.words.count == 200)
+        let team = try TermImport.read(URL(fileURLWithPath:"Examples/team.csv"))
+        let add = try TermImport(csv:team,draft:Terms.defaults)
+        precondition(add.created == 3 && add.updated == 0 && add.conflicts.isEmpty)
+        let again = try TermImport(csv:team,draft:add.merged)
+        precondition(again.skipped == 3 && again.changes.isEmpty)
+        let mixed = try TermImport(csv:"\u{feff}word,reading\r\ngithub,ギトハブ\r\nNewName,ギットハブ\r\nKit,\"キット,キットツー\"\r\nSecond",draft:"GitHub=ギットハブ")
+        precondition(mixed.updated == 1 && mixed.created == 2 && mixed.conflicts.count == 1)
+        precondition(mixed.merged.contains("Kit=キット、キットツー"))
+        let malformed = ["","表記,読み","A,B,C","=A,読み",",空","A,\"閉じない"]
+        for csv in malformed { precondition((try? TermImport(csv:csv,draft:"")) == nil) }
+        let all = try TermImport(csv:TermImport.read(URL(fileURLWithPath:"Examples/engineering.csv")),draft:"")
+        precondition(all.created == 200 && all.conflicts.isEmpty)
+        print("OK: 200 presets, CSV import, conflicts, duplicates, malformed rows")
         precondition(terms.format("vsコードでgithを開く。") == "VS CodeでGitHubを開く。")
         precondition(terms.format("このギターブリポストリをパブリックにする") == "このGitHubリポジトリをパブリックにする")
         precondition(terms.format("ギターを弾く。ギターブランド") == "ギターを弾く。ギターブランド")
@@ -18,7 +64,7 @@ import SwiftUI
         precondition(custom.format("ギターブリポストリ") == "ギターブリポストリ")
         print("OK: technical terminology, code, custom readings, unrelated guitar")
         let settings = NSHostingView(rootView:SettingsView(c:c))
-        precondition(settings.fittingSize == NSSize(width:490,height:580))
+        precondition(settings.fittingSize == NSSize(width:500,height:680))
         var taps = DoubleCommand()
         func tap(_ time:Double, right: Bool = true, mixed: Bool = false, duration:Double = 0.08) -> Bool {
             precondition(!taps.event(right:right,pressed:true,mixed:mixed,at:time))

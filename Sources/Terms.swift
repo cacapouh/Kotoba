@@ -2,33 +2,19 @@ import Foundation
 import HaasCoreML
 
 struct Terms {
-    static let defaults = """
-    GitHub=ギットハブ、ギットハヴ、ギッドハブ
-    GitLab=ギットラブ
-    GitHub Actions=ギットハブアクションズ
-    GitHub Copilot=ギットハブコパイロット
-    GitHubリポジトリ=ギットハブリポジトリ、ギットハブリポジトリー、ギットハブレポジトリ
-    Git=ギット
-    ChatGPT=チャットジーピーティー、チャットGPT
-    OpenAI=オープンエーアイ、オープンAI
-    Codex=コーデックス
-    VS Code=ブイエスコード、ビジュアルスタジオコード、VSコード
-    Copilot=コパイロット
-    TypeScript=タイプスクリプト
-    JavaScript=ジャバスクリプト
-    Python=パイソン
-    SwiftUI=スイフトユーアイ
-    Xcode=エックスコード
-    macOS=マックオーエス
-    Docker=ドッカー
-    API=エーピーアイ
-    """
+    static let defaults: String = {
+        let csv = Bundle.main.url(forResource:"engineering",withExtension:"csv")
+            ?? URL(fileURLWithPath:"Examples/engineering.csv")
+        guard let contents = try? String(contentsOf:csv,encoding:.utf8) else { return "" }
+        return contents.split(whereSeparator: { $0.isNewline }).dropFirst()
+            .map { $0.replacingOccurrences(of:",",with:"=") }.joined(separator:"\n")
+    }()
 
     let vocabulary: Vocabulary
     init(_ entries: String) throws {
         let lines = entries.components(separatedBy:.newlines)
             .map { $0.trimmingCharacters(in:.whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        guard lines.count <= 200, lines.allSatisfy({ !$0.hasPrefix("=") && !$0.hasPrefix("＝") && $0.count <= 200 }) else {
+        guard lines.count <= 500, lines.allSatisfy({ !$0.hasPrefix("=") && !$0.hasPrefix("＝") && $0.count <= 200 }) else {
             throw CocoaError(.fileReadCorruptFile)
         }
         vocabulary = try Vocabulary.parse(lines)

@@ -1,0 +1,201 @@
+表記,読み
+GitHub,ギットハブ、ギットハヴ、ギッドハブ
+GitLab,ギットラブ、ギットラボ
+GitHub Actions,ギットハブアクションズ、ギットハブアクション
+GitHub Copilot,ギットハブコパイロット
+GitHubリポジトリ,ギットハブリポジトリ、ギットハブリポジトリー、ギットハブレポジトリ
+GitHub Pages,ギットハブページズ
+GitHub Desktop,ギットハブデスクトップ
+GitHub CLI,ギットハブシーエルアイ
+Git,ギット
+Bitbucket,ビットバケット
+SourceTree,ソースツリー
+Git LFS,ギットエルエフエス
+Git Bash,ギットバッシュ
+GitHub Issues,ギットハブイシューズ
+pull request,プルリクエスト
+CI/CD,シーアイシーディー
+DevOps,デブオプス、デヴオプス
+SRE,エスアールイー
+ChatGPT,チャットジーピーティー、チャットGPT
+OpenAI,オープンエーアイ、オープンAI
+Codex,コーデックス
+Copilot,コパイロット
+Claude Code,クロードコード
+Anthropic,アンソロピック
+Gemini CLI,ジェミニシーエルアイ
+Hugging Face,ハギングフェイス
+LangChain,ラングチェーン
+Ollama,オラマ
+LLM,エルエルエム
+MCP,エムシーピー
+MCPサーバー,エムシーピーサーバー
+OpenAI API,オープンエーアイエーピーアイ
+PyTorch,パイトーチ
+TensorFlow,テンソルフロー
+Core ML,コアエムエル
+ONNX,オニックス、オンエヌエヌエックス
+NumPy,ナンパイ、ナムパイ
+pandas,パンダス
+Jupyter Notebook,ジュピターノートブック
+VS Code,ブイエスコード、ビジュアルスタジオコード、VSコード、ヴィーエスコード
+Visual Studio,ビジュアルスタジオ
+IntelliJ IDEA,インテリジェイアイディア
+JetBrains,ジェットブレインズ
+Android Studio,アンドロイドスタジオ
+Xcode,エックスコード
+Neovim,ネオビム、ネオヴィム
+Vim,ヴィム
+Emacs,イーマックス
+iTerm2,アイタームツー
+Homebrew,ホームブリュー
+Figma,フィグマ
+Slack,スラック
+Notion,ノーション
+Jira,ジラ
+Confluence,コンフルエンス
+Postman,ポストマン
+Chrome DevTools,クロームデブツールズ
+Stack Overflow,スタックオーバーフロー
+Qiita,キータ
+TypeScript,タイプスクリプト
+JavaScript,ジャバスクリプト
+Python,パイソン
+Ruby on Rails,ルビーオンレイルズ、ルビーオンレールズ
+PHP,ピーエイチピー
+Kotlin,コトリン
+Scala,スカラ
+Golang,ゴーラング
+C++,シープラスプラス
+C#,シーシャープ
+Objective-C,オブジェクティブシー
+SwiftUI,スイフトユーアイ
+UIKit,ユーアイキット
+AppKit,アップキット
+Swift Package Manager,スイフトパッケージマネージャー
+.NET,ドットネット
+HTML,エイチティーエムエル、エッチティーエムエル
+CSS,シーエスエス
+Tailwind CSS,テイルウィンドシーエスエス、テールウィンドシーエスエス
+React,リアクト
+React Native,リアクトネイティブ
+Next.js,ネクストジェイエス、ネクストドットジェイエス
+Node.js,ノードジェイエス、ノードドットジェイエス
+Vue.js,ビュージェイエス、ビュードットジェイエス
+Nuxt,ナクスト
+Angular,アンギュラー
+Svelte,スベルト、スヴェルト
+Vite,ヴィート
+webpack,ウェブパック
+npm,エヌピーエム
+pnpm,ピーエヌピーエム
+ESLint,イーエスリント
+Prettier,プリティア
+Flutter,フラッター
+Django,ジャンゴ
+FastAPI,ファストエーピーアイ
+Laravel,ララベル
+Spring Boot,スプリングブート
+Gradle,グレイドル
+Maven,メイヴン
+RSpec,アールスペック
+pytest,パイテスト
+JUnit,ジェイユニット
+XCTest,エックスシーテスト
+Vitest,ヴィーテスト
+Playwright,プレイライト
+Selenium,セレニウム
+API,エーピーアイ
+REST API,レストエーピーアイ
+GraphQL,グラフキューエル
+gRPC,ジーアールピーシー
+OpenAPI,オープンエーピーアイ
+Swagger,スワッガー
+WebSocket,ウェブソケット
+Webhook,ウェブフック
+WebAssembly,ウェブアセンブリ
+JSON,ジェイソン
+YAML,ヤムル、ヤメル
+XML,エックスエムエル
+CSV,シーエスブイ
+Markdown,マークダウン
+UTF-8,ユーティーエフエイト、ユーティーエフハチ
+URL,ユーアールエル
+HTTP,エイチティーティーピー
+HTTPS,エイチティーティーピーエス
+TCP/IP,ティーシーピーアイピー
+DNS,ディーエヌエス
+CDN,シーディーエヌ
+SSH,エスエスエイチ
+SSL,エスエスエル
+TLS,ティーエルエス
+OAuth,オーオース、オーオス
+JWT,ジェイダブリューティー
+CORS,コルス
+SSO,エスエスオー
+SDK,エスディーケー
+CLI,シーエルアイ
+GUI,ジーユーアイ
+IDE,アイディーイー
+SQL,エスキューエル
+MySQL,マイエスキューエル
+PostgreSQL,ポストグレスキューエル、ポストグレエスキューエル、ポストグレス
+SQLite,エスキューライト、エスキューエルライト
+Redis,レディス
+MongoDB,モンゴディービー
+MariaDB,マリアディービー
+DynamoDB,ダイナモディービー
+BigQuery,ビッグクエリ、ビッグクエリー
+Elasticsearch,エラスティックサーチ
+Supabase,スパベース、スーパーベース
+Firebase,ファイアベース、ファイヤーベース
+Firestore,ファイアストア
+Prisma,プリズマ
+ORM,オーアールエム
+Docker,ドッカー
+Docker Compose,ドッカーコンポーズ
+Dockerfile,ドッカーファイル
+Docker Hub,ドッカーハブ
+Kubernetes,クバネティス、クバネテス、クーバネティス
+kubectl,キューブコントロール、キューブシーティーエル
+Terraform,テラフォーム
+Ansible,アンシブル
+NGINX,エンジンエックス
+Apache Kafka,アパッチカフカ
+AWS,エーダブリューエス
+AWS Lambda,エーダブリューエスラムダ
+AWS CLI,エーダブリューエスシーエルアイ
+Amazon S3,アマゾンエススリー
+EC2,イーシーツー
+ECS,イーシーエス
+EKS,イーケーエス
+RDS,アールディーエス
+IAM,アイエーエム
+VPC,ブイピーシー
+CloudFront,クラウドフロント
+CloudWatch,クラウドウォッチ
+CloudFormation,クラウドフォーメーション
+Google Cloud,グーグルクラウド
+GCP,ジーシーピー
+Cloud Run,クラウドラン
+Azure,アジュール
+Vercel,バーセル、ヴァーセル
+Cloudflare,クラウドフレア
+Netlify,ネットリファイ
+Datadog,データドッグ
+Grafana,グラファナ
+Prometheus,プロメテウス
+OpenTelemetry,オープンテレメトリー
+Linux,リナックス、リヌックス
+Ubuntu,ウブントゥ
+macOS,マックオーエス
+iOS,アイオーエス
+Android,アンドロイド
+Windows,ウィンドウズ
+WSL,ダブリューエスエル
+CPU,シーピーユー
+GPU,ジーピーユー
+SSD,エスエスディー
+GitHub Actions Runner,ギットハブアクションズランナー
+GitHub Enterprise,ギットハブエンタープライズ
+GitHub Packages,ギットハブパッケージズ

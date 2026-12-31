@@ -3,3 +3,4 @@ https://github.com/third-intelligence/Haas-ASR/tree/e8764a8b01a3db66b1260eb43b42
 Haas-ja-v1.5 Core ML INT8 speech recognition model, without the optional enrollment network
 https://huggingface.co/third-intelligence/Haas-ja-v1.5-CoreML/tree/d94a9ea278fe0b23d2e4fcc3c4d5e11d547ee061
 Apache License 2.0, see LICENSE.
+LiveMicrophone.swift was modified by Kotoba for per-device microphone capture and interruption handling.
