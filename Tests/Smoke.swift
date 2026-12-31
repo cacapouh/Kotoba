@@ -115,15 +115,13 @@ import SwiftUI
         let result = try await Style.raw.apply(raw)
         precondition(result == raw)
         c.text = raw
-        for review in [false,true] {
-            let size = NSSize(width:480,height:review ? 290 : 145)
-            c.phase = review ? .review : .capturing
-            let panel = NSHostingView(rootView:Overlay(c:c,review:review).frame(width:size.width,height:size.height))
-            precondition(panel.fittingSize == size)
-        }
-        c.phase = .review
+        precondition(Controller.singleLine("テストです。") == raw)
+        precondition(Controller.singleLine("A\r\nB\nC") == "A B C")
+        c.devices = [internalMic]
+        precondition(c.automaticInputLabel == "自動（built-in）")
+        c.phase = .capturing
         c.cancel()
         precondition(c.text.isEmpty && c.phase == .idle)
-        print("OK: right command, modifiers, interrupt, toast, settings, overlay, preview, raw text, cancel")
+        print("OK: right command, modifiers, interrupt, toast, settings, input device, single-line paste, raw text, cancel")
     }
 }

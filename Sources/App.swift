@@ -45,18 +45,14 @@ struct TranscriptionProgress {
 }
 
 @MainActor final class Controller: NSObject, NSApplicationDelegate, ObservableObject {
-    enum Phase { case loading, idle, starting, capturing, decoding, formatting, review, pasting, failed }
+    enum Phase { case loading, idle, starting, capturing, decoding, formatting, pasting, failed }
     @Published var phase = Phase.loading
     @Published var note = "音声モデルを準備中…"
     @Published var text = ""
-    @Published var original = ""
     @Published var progress = TranscriptionProgress()
     @Published var seconds = 0
     @Published var bars = Array(repeating: Float(0), count: 36)
     @Published var shortcut = min(4,max(0,UserDefaults.standard.object(forKey:"shortcutV2") as? Int ?? 4))
-    @Published var preview = UserDefaults.standard.bool(forKey:"preview") {
-        didSet { UserDefaults.standard.set(preview,forKey:"preview") }
-    }
     @Published var style = Style(rawValue: UserDefaults.standard.integer(forKey:"style")) ?? .raw {
         didSet { UserDefaults.standard.set(style.rawValue,forKey:"style") }
     }
@@ -90,9 +86,20 @@ struct TranscriptionProgress {
     let meetingItem = NSMenuItem(title:"会議モード",action:#selector(toggleMeeting),keyEquivalent:"")
     @objc func toggleMeeting() { if canChangeInput { meeting.toggle() } }
     var canChangeInput:Bool { phase != .starting && phase != .capturing }
+    @Published private(set) var systemInputID: String?
+    var automaticInputLabel: String {
+        let name = MicChoice.resolve(devices,selected:"",system:systemInputID,meeting:meeting)?.name
+        return "自動（" + (name ?? "利用できるマイクなし") + "）"
+    }
+    var meetingFallbackLabel: String {
+        let name = MicChoice.resolve(devices,selected:inputID,system:systemInputID,meeting:meeting)?.name
+        return name.map { "会議中のみ（" + $0 + "）" } ?? "マイクを選択してください"
+    }
     func refreshDevices() {
         let choices = MicChoice.devices()
         if choices != devices { devices = choices }
+        let current = AVCaptureDevice.default(for:.audio)?.uniqueID
+        if current != systemInputID { systemInputID = current }
     }
     @Published var micOK = false
     @Published var access = false
@@ -196,6 +203,12 @@ struct TranscriptionProgress {
                 if self.phase == .capturing { self.seconds = max(0,Int(Date().timeIntervalSince(self.started))) }
             }
         }
+        Timer.scheduledTimer(withTimeInterval:2, repeats:true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.settings.isVisible, self.canChangeInput else { return }
+                self.refreshDevices()
+            }
+        }
         load()
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -287,18 +300,14 @@ struct TranscriptionProgress {
             }
         }
     }
-    func display(review: Bool = false) {
+    func display() {
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main!
         let f = screen.visibleFrame
-        panel.ignoresMouseEvents = !review
-        let size = review ? NSSize(width:480,height:290) : NSSize(width:message.isEmpty ? 166 : 325,height:38)
-        if review {
-            panel.contentView = NSHostingView(rootView:Overlay(c:self,review:true).frame(width:size.width,height:size.height))
-        } else {
-            panel.contentView = NSHostingView(rootView:StatusToast(c:self).frame(width:size.width,height:size.height))
-        }
+        panel.ignoresMouseEvents = true
+        let size = NSSize(width:message.isEmpty ? 166 : 325,height:38)
+        panel.contentView = NSHostingView(rootView:StatusToast(c:self).frame(width:size.width,height:size.height))
         panel.setFrame(NSRect(x:f.midX-size.width/2,y:f.minY+30,width:size.width,height:size.height),display:true)
-        if review { panel.makeKeyAndOrderFront(nil) } else { panel.orderFrontRegardless() }
+        panel.orderFrontRegardless()
     }
     @objc func toggle() {
         if phase == .starting { cancel(); return }
@@ -308,7 +317,6 @@ struct TranscriptionProgress {
             updateMenu()
             return
         }
-        if phase == .review { display(review:true); return }
         guard phase == .idle, let model else {
             if phase == .loading || phase == .failed { showSettings() }
             return
@@ -334,7 +342,7 @@ struct TranscriptionProgress {
         }
         refreshDevices()
         guard let choice = MicChoice.resolve(devices,selected:inputID,
-                system:AVCaptureDevice.default(for:.audio)?.uniqueID,meeting:meeting) else {
+                system:systemInputID,meeting:meeting) else {
             toast("使えるマイクがありません。設定で選択してください")
             return
         }
@@ -368,7 +376,6 @@ struct TranscriptionProgress {
         started = Date()
         bars = Array(repeating:0,count:36)
         text = ""
-        original = ""
         phase = .capturing
         if playStartSound && !meeting {
             if let startSound {
@@ -391,7 +398,6 @@ struct TranscriptionProgress {
                 try Task.checkCancellation()
                 mic = nil
                 text = terms?.format(raw) ?? raw
-                original = raw
                 guard !raw.isEmpty else { toast("音声を認識できませんでした"); return }
                 if mode != .raw {
                     phase = .formatting
@@ -400,8 +406,7 @@ struct TranscriptionProgress {
                         try Task.checkCancellation()
                         text = terms?.format(result) ?? result
                     } catch {
-                        if !Task.isCancelled { review("文章整形が使えないため、元の文字起こしを表示しています。") }
-                        return
+                        guard !Task.isCancelled else { return } // Fall back to the transcript.
                     }
                 }
                 guard AXIsProcessTrusted() else {
@@ -411,12 +416,12 @@ struct TranscriptionProgress {
                 guard dest.matches(Target(),uninterrupted:uninterrupted) else {
                     toast("入力先を確認できません。波形メニューからコピー",keep:true); return
                 }
-                if preview || text.contains(where: { $0.isNewline }) { review("入力先　"+dest.name) } else { await insert() }
+                await insert()
             } catch {
                 if Task.isCancelled { return }
                 if phase == .capturing { _ = recorder.stop() }
                 mic = nil
-                review("認識を中断しました。途中までの内容を確認してください。")
+                toast(text.isEmpty ? "認識を中断しました" : "認識を中断。途中の結果は波形メニューからコピー",keep:!text.isEmpty)
             }
         }
     }
@@ -477,20 +482,17 @@ struct TranscriptionProgress {
         return result
         #endif
     }
-    func review(_ reason:String) {
-        unwatch()
-        phase = .review
-        note = reason
-        updateMenu()
-        display(review:true)
+    // Avoid injecting line breaks into terminals and chat fields.
+    static func singleLine(_ value:String) -> String {
+        value.split(whereSeparator: { $0.isNewline }).joined(separator:" ")
+            .trimmingCharacters(in:.whitespacesAndNewlines)
     }
     func insert() async {
-        guard let target, phase != .pasting, !text.isEmpty else { return }
-        let wasReview = phase == .review
-        if wasReview { panel.orderOut(nil) }
+        guard let target, phase != .pasting else { return }
+        text = Self.singleLine(text)
+        guard !text.isEmpty else { toast("音声を認識できませんでした"); return }
         phase = .pasting
         keys.cancelKey(false)
-        if wasReview { try? await Task.sleep(for:.milliseconds(160)) }
         guard target.matches(Target(),uninterrupted:uninterrupted) else {
             toast("入力先が変わりました。波形メニューからコピー",keep:true)
             return
@@ -522,7 +524,6 @@ struct TranscriptionProgress {
         mic = nil
         target = nil
         text = ""
-        original = ""
         note = "音声モデルの準備完了"
         phase = .idle
         updateMenu()

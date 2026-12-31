@@ -30,10 +30,16 @@ struct SettingsView: View {
                             .font(.callout).foregroundStyle(.secondary)
                             .multilineTextAlignment(.leading).fixedSize(horizontal:false,vertical:true)
                     }
-                    Picker("Kotobaのマイク",selection:$c.inputID) {
-                        Text(c.meeting ? "自動（内蔵マイク優先）" : "自動（Bluetoothを回避）").tag("")
+                    Picker("入力デバイス",selection:$c.inputID) {
+                        Text(c.automaticInputLabel).tag("")
                         ForEach(c.devices) { device in
-                            Text(device.name).tag(device.id).disabled(c.meeting && device.bluetooth)
+                            if c.meeting && device.bluetooth {
+                                if device.id == c.inputID {
+                                    Text(c.meetingFallbackLabel).tag(device.id).disabled(true)
+                                }
+                            } else {
+                                Text(device.name).tag(device.id)
+                            }
                         }
                         if !c.inputID.isEmpty && !c.devices.contains(where: { $0.id == c.inputID }) {
                             Text("未接続").tag(c.inputID)
@@ -42,7 +48,6 @@ struct SettingsView: View {
                     if !c.meeting {
                         Toggle("録音開始時に音を鳴らす",isOn:$c.playStartSound)
                     }
-                    Toggle("入力前に内容を確認する",isOn:$c.preview)
                     HStack {
                         Toggle("開発用語の辞書を使う",isOn:$c.useTerms)
                         Spacer()
@@ -70,7 +75,7 @@ struct SettingsView: View {
                     HStack {
                         if c.phase == .loading { ProgressView().controlSize(.small) }
                         else { Image(systemName:"internaldrive") }
-                        Text(c.phase == .review ? "入力内容を確認中" : c.note).lineLimit(3)
+                        Text(c.note).lineLimit(3)
                         Spacer()
                         if c.phase == .failed { Button("再試行"){c.load()} }
                         else { Text("Haas-ja v1.5").foregroundStyle(.secondary) }
@@ -97,61 +102,6 @@ struct SettingsView: View {
         }
     }
 }
-
-struct Overlay: View {
-    @ObservedObject var c: Controller
-    let review: Bool
-    var label: String {
-        switch c.phase {
-        case .formatting: return "文章を整えています"
-        case .decoding: return "認識中"
-        case .review: return "入力内容の確認"
-        default: return "録音中"
-        }
-    }
-    var body: some View {
-        VStack(alignment:.leading,spacing:12) {
-            HStack(spacing:8) {
-                Circle().fill(c.phase == .capturing ? Color.red : mint).frame(width:9,height:9)
-                Text(label).bold()
-                Spacer()
-                Text(String(format:"%02d:%02d",c.seconds/60,c.seconds%60)).monospacedDigit().foregroundStyle(.secondary)
-                Button { c.cancel() } label:{Image(systemName:"xmark.circle.fill").font(.title3)}
-                    .buttonStyle(.plain).help("取り消す（Esc）")
-            }
-            if review {
-                Text(c.note).font(.callout).foregroundStyle(mint).lineLimit(2)
-                TextEditor(text:$c.text).font(.system(size:16)).scrollContentBackground(.hidden)
-                    .padding(8).background(.white.opacity(0.09),in:RoundedRectangle(cornerRadius:10))
-                HStack {
-                    Button("原文に戻す"){c.text = c.original}.disabled(c.original.isEmpty || c.original == c.text)
-                    Spacer()
-                    Button("コピー"){Paste.copy(c.text); c.reset()}.disabled(c.text.isEmpty)
-                    Button("入力する"){Task { await c.insert() }}.buttonStyle(.borderedProminent)
-                        .tint(Color.teal).disabled(c.text.isEmpty || !c.access)
-                }
-            } else {
-                Text(c.text.isEmpty ? "お話しください…" : c.text)
-                    .font(.system(size:17,weight:.medium)).lineLimit(2).truncationMode(.head)
-                    .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.leading)
-                HStack(spacing:3) {
-                    ForEach(c.bars.indices,id:\.self) { n in
-                        Capsule().fill(mint.opacity(0.4+Double(n)/60)).frame(width:3,height:3+CGFloat(c.bars[n])*22)
-                    }
-                    Spacer()
-                    if c.phase == .capturing {
-                        Button { c.toggle() } label: { Label("終了  "+Keys.choices[c.shortcut],systemImage:"stop.fill") }
-                    } else { ProgressView().controlSize(.small) }
-                }.frame(height:26)
-            }
-        }.padding(.horizontal,20).padding(.vertical,16)
-        .background(ink.opacity(0.94)).background(.ultraThinMaterial)
-        .clipShape(RoundedRectangle(cornerRadius:22))
-        .overlay(RoundedRectangle(cornerRadius:22).strokeBorder(.white.opacity(0.15)))
-        .environment(\.colorScheme,.dark)
-    }
-}
-
 
 struct StatusToast: View {
     @ObservedObject var c: Controller
