@@ -36,6 +36,9 @@ import SwiftUI
         let mono = recorder.audioSoFar()
         precondition((15500...16000).contains(mono.count) && mono.contains { $0 > 0.5 })
         print("OK: 48 kHz stereo to 16 kHz mono")
+        let editor = NSTextView(frame:NSRect(x:0,y:0,width:600,height:100))
+        editor.string = "前🍏後"
+        editor.setSelectedRange(NSRange(location:3,length:0))
         var range = DictationRange("前🍏後",caret:3)!
         precondition(DictationRange("🍏",caret:1) == nil)
         precondition(range.matches("前🍏後",3))
@@ -43,7 +46,13 @@ import SwiftUI
             let (span,delta) = range.change(to:next)
             let input = (range.prefix + range.written + range.suffix) as NSString
             let edited = input.replacingCharacters(in:NSRange(location:span.location,length:span.length),with:delta)
+            if span.length > 0 {
+                editor.setAccessibilitySelectedTextRange(NSRange(location:span.location,length:span.length))
+            }
+            editor.setAccessibilitySelectedText(delta)
             range.written = next
+            precondition(editor.string == edited && editor.selectedRange().length == 0)
+            precondition(range.matches(editor.string,editor.selectedRange().location))
             precondition(range.matches(edited,range.caret))
             precondition(!range.matches(edited,range.caret+1) && !range.matches(edited+"別",range.caret))
         }
@@ -145,6 +154,17 @@ import SwiftUI
         c.phase = .capturing
         c.cancel()
         precondition(c.text.isEmpty && c.phase == .idle)
+        let draining = Task<Void,Never> { try? await Task.sleep(for:.milliseconds(200)) }
+        c.task = draining
+        c.phase = .decoding
+        c.cancel()
+        precondition(draining.isCancelled && c.previousTask != nil)
+        c.pending = "前の文字起こし"
+        c.phase = .starting
+        c.cancel()
+        precondition(c.pending == "前の文字起こし")
+        precondition(c.previousTask != nil, "Cancelling startup lost the previous decoder task")
+        await draining.value
         print("OK: right command, modifiers, interrupt, toast, settings, input device, single-line paste, raw text, cancel")
     }
 }

@@ -349,8 +349,6 @@ struct TranscriptionProgress {
         live = LiveInput(dest)
         lastSync = .distantPast
         watch()
-        pending = ""
-        menu.items[1].isHidden = true
         let recorder = LiveMicrophone()
         recorder.onLevel = { [weak self, weak recorder] level in
             DispatchQueue.main.async {
@@ -390,6 +388,9 @@ struct TranscriptionProgress {
         }
     }
     private func beginRecording(_ model:HaasTranscriber,_ recorder:LiveMicrophone,_ dest:Target) {
+        // Keep the prior result available if the new microphone failed to open.
+        pending = ""
+        menu.items[1].isHidden = true
         progress = TranscriptionProgress(estimate:progress.estimate)
         seconds = 0
         started = Date()
@@ -567,8 +568,12 @@ struct TranscriptionProgress {
         guard phase != .pasting else { return }
         if phase == .capturing { _ = mic?.stop() }
         rollbackDraft()
-        previousTask = task
-        task?.cancel()
+        // A cancelled decoder can still be using the shared Core ML model.
+        // Cancelling a subsequent microphone startup must preserve that wait.
+        if let task {
+            previousTask = task
+            task.cancel()
+        }
         reset()
     }
     func reset() {

@@ -126,13 +126,15 @@ Apple Siliconでは録音中もストリーミング認識を進めます。Inte
 開発にはXcode 26以降（macOS 26 SDK）を推奨。プロジェクト直下で以下を実行します。
 
 ```sh
-bash build.sh
-bash test.sh
-bash smoke.sh
-bash Tests/mcp.sh
+bash qa.sh              # 通常の回帰テスト
+bash qa.sh --full       # モデル照合と合成音声による認識も実行
+bash build.sh arm64     # Apple Silicon版
+bash build.sh x86_64    # Intel試験版
 ```
 
-初回ビルドはHugging Faceの固定リビジョンからモデルを取得し、Model.listのSHA-256と照合します。生成先は dist/Kotoba.app です。test.sh はKyokoの合成音声をHaasでストリーム認識し、結果に「音声」が含まれることを検査します。smoke.sh はホスト側のテスト用プロセスで設定画面・録音トーストのサイズ、整形なしの出力と取り消し処理を検査します。出典はNOTICE.txtとVendor/LICENSEを参照してください。
+引数なしの `bash build.sh` はApple Silicon版を生成します。出力先はそれぞれ `dist/Kotoba.app` と `dist/intel-experimental/Kotoba.app` です。初回ビルドではHugging Faceの固定リビジョンからモデルを取得し、Model.listのSHA-256と照合します。通常の回帰テストにモデルは不要です。
+
+[品質確認の手順](QA.md)に配布物の検査、障害の再現方法、実機での確認項目をまとめています。テストにはPython 3、音声認識テストには日本語音声Kyokoを使用します。モデルの出典はNOTICE.txtとVendor/LICENSEを参照してください。
 
 今回の試作版はIntel MacのmacOS 15上でarm64向けにクロスビルドしました。Swift 6.1で読み込めるようmacOS 26.1 SDKのFoundationModelsインターフェースの一部を調整し、同SDKのリンク用スタブで弱リンクしています。SDKや互換用モジュールはアプリに含めていません。配布前には公式Xcode 26以降でクリーンビルドし、実機で以下を確認してください。
 

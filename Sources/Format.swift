@@ -1,5 +1,5 @@
 import Foundation
-#if canImport(FoundationModels)
+#if arch(arm64) && canImport(FoundationModels)
 import FoundationModels
 #endif
 
@@ -7,14 +7,14 @@ enum Style: Int, CaseIterable {
     case raw, clean, polish
     var label: String { ["そのまま", "言い直しを整理", "文章を校正"][rawValue] }
     static var available: Bool {
-        #if canImport(FoundationModels)
+        #if arch(arm64) && canImport(FoundationModels)
         if #available(macOS 26.0, *) { return SystemLanguageModel.default.isAvailable }
         #endif
         return false
     }
     func apply(_ input: String) async throws -> String {
         guard self != .raw else { return input }
-        #if canImport(FoundationModels)
+        #if arch(arm64) && canImport(FoundationModels)
         if #available(macOS 26.0, *), Self.available {
             let goal = self == .clean ? "口調は変えず、フィラーと訂正前の言い間違いを除き、句読点を補う。" : "フィラーや言い直しを整理し、読みやすく自然な丁寧語に校正する。"
             let session = LanguageModelSession(model: SystemLanguageModel.default, instructions:
