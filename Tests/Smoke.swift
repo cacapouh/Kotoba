@@ -10,12 +10,18 @@ import SwiftUI
         let internalMic = MicChoice(id:"in",name:"built-in",transport:kAudioDeviceTransportTypeBuiltIn)
         let usb = MicChoice(id:"usb",name:"external",transport:kAudioDeviceTransportTypeUSB)
         let devices = [bt,internalMic,usb]
-        precondition(MicChoice.resolve(devices,selected:"",system:"bt",meeting:false) == internalMic)
-        precondition(MicChoice.resolve(devices,selected:"usb",system:"bt",meeting:true) == usb)
-        precondition(MicChoice.resolve(devices,selected:"bt",system:"bt",meeting:true) == internalMic)
-        precondition(MicChoice.resolve([bt],selected:"",system:"bt",meeting:true) == nil)
-        precondition(MicChoice.resolve(devices,selected:"missing",system:"bt",meeting:true) == nil)
-        print("OK: input routing, Bluetooth avoidance and missing microphone")
+        for meeting in [false, true] {
+            for mic in devices {
+                precondition(MicChoice.resolve(devices,selected:mic.id,system:"usb",meeting:meeting) == mic)
+            }
+            precondition(MicChoice.resolve(devices,selected:"missing",system:"bt",meeting:meeting) == nil)
+            precondition(MicChoice.resolve(devices,selected:"",system:"bt",meeting:meeting) == internalMic)
+            precondition(MicChoice.resolve([bt],selected:"",system:"bt",meeting:meeting) == bt)
+            precondition(MicChoice.resolve([],selected:"",system:nil,meeting:meeting) == nil)
+        }
+        precondition(MicChoice.resolve(devices,selected:"",system:"usb",meeting:false) == usb)
+        precondition(MicChoice.resolve(devices,selected:"",system:"usb",meeting:true) == internalMic)
+        print("OK: explicit microphone selection, automatic routing and disconnected devices")
         let stereo = AVAudioFormat(standardFormatWithSampleRate:48000,channels:2)!
         let pcm = AVAudioPCMBuffer(pcmFormat:stereo,frameCapacity:4800)!
         pcm.frameLength = 4800

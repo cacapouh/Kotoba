@@ -26,20 +26,14 @@ struct SettingsView: View {
                     if !c.bound { Text("使用中のキーです。別の組み合わせを選んでください。").foregroundStyle(.orange) }
                     VStack(alignment:.leading,spacing:5) {
                         Toggle("会議モード",isOn:$c.meeting).disabled(!c.canChangeInput)
-                        Text("オンにすると録音開始音を消し、Bluetoothマイクを使いません。自動選択では内蔵マイクを優先します。会議アプリのミュートは変わりません。")
+                        Text("録音開始音を消します。マイクが「自動」のときだけ内蔵マイクを優先します。")
                             .font(.callout).foregroundStyle(.secondary)
                             .multilineTextAlignment(.leading).fixedSize(horizontal:false,vertical:true)
                     }
                     Picker("入力デバイス",selection:$c.inputID) {
                         Text(c.automaticInputLabel).tag("")
                         ForEach(c.devices) { device in
-                            if c.meeting && device.bluetooth {
-                                if device.id == c.inputID {
-                                    Text(c.meetingFallbackLabel).tag(device.id).disabled(true)
-                                }
-                            } else {
-                                Text(device.name).tag(device.id)
-                            }
+                            Text(device.name).tag(device.id)
                         }
                         if !c.inputID.isEmpty && !c.devices.contains(where: { $0.id == c.inputID }) {
                             Text("未接続").tag(c.inputID)

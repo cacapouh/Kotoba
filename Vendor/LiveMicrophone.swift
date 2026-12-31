@@ -17,15 +17,13 @@ struct MicChoice: Equatable, Identifiable {
             .map { MicChoice(id:$0.uniqueID,name:$0.localizedName,transport:UInt32(bitPattern:$0.transportType)) }
     }
     static func resolve(_ devices:[MicChoice],selected:String,system:String?,meeting:Bool) -> MicChoice? {
+        if !selected.isEmpty {
+            return devices.first { $0.id == selected }
+        }
         let builtIn = devices.first { $0.transport == kAudioDeviceTransportTypeBuiltIn }
         let current = devices.first { $0.id == system }
-        if !selected.isEmpty {
-            guard let requested = devices.first(where:{ $0.id == selected }) else { return nil }
-            return meeting && requested.bluetooth ? builtIn : requested
-        }
-        if meeting, let builtIn { return builtIn }
-        if let current, !current.bluetooth { return current }
-        return builtIn ?? (meeting ? nil : current)
+        if meeting || current?.bluetooth == true { return builtIn ?? current }
+        return current ?? builtIn
     }
 }
 

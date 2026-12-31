@@ -91,10 +91,6 @@ struct TranscriptionProgress {
         let name = MicChoice.resolve(devices,selected:"",system:systemInputID,meeting:meeting)?.name
         return "自動（" + (name ?? "利用できるマイクなし") + "）"
     }
-    var meetingFallbackLabel: String {
-        let name = MicChoice.resolve(devices,selected:inputID,system:systemInputID,meeting:meeting)?.name
-        return name.map { "会議中のみ（" + $0 + "）" } ?? "マイクを選択してください"
-    }
     func refreshDevices() {
         let choices = MicChoice.devices()
         if choices != devices { devices = choices }
