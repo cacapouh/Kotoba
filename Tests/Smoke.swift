@@ -46,6 +46,13 @@ import SwiftUI
             precondition(offset == length)
         }
         print("OK: progress boundaries, toast dimensions, chunk coverage")
+        precondition(Paste.confirmed("入力",previous:"前後",after:"前入力後",caret:3))
+        precondition(Paste.confirmed("🍎",previous:"",after:"🍎",caret:2))
+        precondition(!Paste.confirmed("語",previous:"語",after:"語",caret:1))
+        precondition(!Paste.confirmed("声",previous:"",after:"",caret:1))
+        precondition(!Paste.confirmed("声",previous:nil,after:nil,caret:1))
+        precondition(!Paste.confirmed("語",previous:"語",after:"語abc",caret:4))
+        print("OK: paste verification and ignored writes")
         let raw = "テストです。"
         let result = try await Style.raw.apply(raw)
         precondition(result == raw)

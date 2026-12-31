@@ -140,20 +140,32 @@ struct Target {
         board.setString(text, forType: .string)
     }
 
+    // A successful AX write may leave web editors' internal documents unchanged.
+    // Send a single native paste action and check the resulting text after the UI settles.
+    static func confirmed(_ text: String, previous: String?, after: String?, caret: Int?) -> Bool {
+        guard !text.isEmpty, let after, previous != after else { return false }
+        if let caret {
+            let value = after as NSString
+            let count = (text as NSString).length
+            guard caret >= count, caret <= value.length else { return false }
+            return value.substring(with:NSRange(location:caret-count,length:count)) == text
+        }
+        return after.contains(text) && previous?.contains(text) != true
+    }
+
+    static func caret(_ field: AXUIElement?) -> Int? {
+        guard let value = Target.read(field,kAXSelectedTextRangeAttribute),
+              CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        var range = CFRange()
+        guard AXValueGetValue(value as! AXValue,.cfRange,&range), range.length == 0 else { return nil }
+        return range.location
+    }
+
     static func insert(_ text: String, into target: Target, uninterrupted: Bool = false) async -> Bool {
         guard AXIsProcessTrusted(), target.matches(Target(),uninterrupted:uninterrupted),
               let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
               let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false)
         else { return false }
-        if let field = target.field, target.selection != nil,
-           ["AXTextArea","AXTextField","AXComboBox"].contains(target.role ?? "") {
-            var writable = DarwinBoolean(false)
-            if AXUIElementIsAttributeSettable(field,kAXSelectedTextAttribute as CFString,&writable) == .success,
-               writable.boolValue, target.matches(Target()),
-               AXUIElementSetAttributeValue(field,kAXSelectedTextAttribute as CFString,text as CFString) == .success {
-                return true
-            }
-        }
         let board = NSPasteboard.general
         let before = board.changeCount
         var saved = [NSPasteboardItem]()
@@ -170,7 +182,7 @@ struct Target {
         let temporary = NSPasteboardItem()
         temporary.setString(text, forType: .string)
         temporary.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
-        board.writeObjects([temporary])
+        let written = board.writeObjects([temporary])
         let stamp = board.changeCount
         defer {
             if board.changeCount == stamp {
@@ -178,17 +190,21 @@ struct Target {
                 if !saved.isEmpty { board.writeObjects(saved) }
             }
         }
-        guard board.string(forType: .string) == text else { return false }
+        guard written, board.string(forType: .string) == text else { return false }
         down.flags = .maskCommand
         up.flags = .maskCommand
         guard target.matches(Target(),uninterrupted:uninterrupted) else { return false }
-        down.postToPid(target.pid)
-        up.postToPid(target.pid)
-        try? await Task.sleep(for: .milliseconds(400))
-        let after = Target.read(target.field, kAXValueAttribute) as? String
-        let range = Target.read(target.field, kAXSelectedTextRangeAttribute)
-        if let previous, let after, previous != after, after.contains(text) { return true }
-        if let old = target.selection, let range, !CFEqual(old,range) { return true }
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid,
+              board.changeCount == stamp else { return false }
+        down.post(tap:.cghidEventTap)
+        up.post(tap:.cghidEventTap)
+        for delay in [350,300,450] {
+            try? await Task.sleep(for:.milliseconds(delay))
+            let current = Target()
+            guard current.pid == target.pid, !current.secure, board.changeCount == stamp else { return false }
+            let after = Target.read(current.field,kAXValueAttribute) as? String
+            if confirmed(text,previous:previous,after:after,caret:caret(current.field)) { return true }
+        }
         return false
     }
 }

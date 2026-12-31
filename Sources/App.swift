@@ -301,6 +301,10 @@ struct TranscriptionProgress {
                         return
                     }
                 }
+                guard AXIsProcessTrusted() else {
+                    toast("アクセシビリティ未許可。波形メニューからコピー",keep:true)
+                    return
+                }
                 guard dest.matches(Target(),uninterrupted:uninterrupted) else {
                     toast("入力先を確認できません。波形メニューからコピー",keep:true); return
                 }
@@ -388,7 +392,11 @@ struct TranscriptionProgress {
             toast("入力先が変わりました。波形メニューからコピー",keep:true)
             return
         }
-        if await Paste.insert(text,into:target,uninterrupted:uninterrupted) { reset() }
+        if await Paste.insert(text,into:target,uninterrupted:uninterrupted) {
+            pending = text
+            menu.items[1].isHidden = false
+            reset()
+        }
         else {
             toast("入力結果をご確認ください。波形メニューからコピー",keep:true)
         }
