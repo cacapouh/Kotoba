@@ -10,6 +10,7 @@ fi
 app=dist/Kotoba.app
 res=$app/Contents/Resources
 mkdir -p "$res" "$app/Contents/MacOS"
+cp LICENSE "$res/Kotoba-LICENSE.txt"
 cp Info.plist "$app/Contents/"
 cp .build/Kotoba.icns Vendor/LICENSE NOTICE.txt Examples/engineering.csv "$res/"
 cp Vendor/HaasCoreML/PrivacyInfo.xcprivacy "$res/"
@@ -24,6 +25,8 @@ else
   echo 'macOS 26 SDK (Xcode 26+) required for Apple Intelligence'; exit 1
 fi
 swiftc -swift-version 5 -target arm64-apple-macos15.0 -I .build "${flags[@]}" -whole-module-optimization Sources/*.swift Vendor/LiveMicrophone.swift .build/HaasCoreML.o -o "$app/Contents/MacOS/Kotoba"
+swiftc -swift-version 5 -target arm64-apple-macos15.0 MCP/main.swift Sources/Proposals.swift -o "$app/Contents/MacOS/kotoba-mcp"
+codesign --force --sign - "$app/Contents/MacOS/kotoba-mcp"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 file "$app/Contents/MacOS/Kotoba"

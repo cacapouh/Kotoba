@@ -36,6 +36,20 @@ import SwiftUI
         let mono = recorder.audioSoFar()
         precondition((15500...16000).contains(mono.count) && mono.contains { $0 > 0.5 })
         print("OK: 48 kHz stereo to 16 kHz mono")
+        var range = DictationRange("前🍏後",caret:3)!
+        precondition(DictationRange("🍏",caret:1) == nil)
+        precondition(range.matches("前🍏後",3))
+        for next in ["ギット","GitHub","GitHub🍋開く","GitHub🍋を開く",""] {
+            let (span,delta) = range.change(to:next)
+            let input = (range.prefix + range.written + range.suffix) as NSString
+            let edited = input.replacingCharacters(in:NSRange(location:span.location,length:span.length),with:delta)
+            range.written = next
+            precondition(range.matches(edited,range.caret))
+            precondition(!range.matches(edited,range.caret+1) && !range.matches(edited+"別",range.caret))
+        }
+        precondition(SpeechCleanup.apply("できる、できることってって何？") == "できることって何？")
+        precondition(SpeechCleanup.apply("行ってって言った") == "行ってって言った")
+        print("OK: UTF-16 insertion, revisions, cancellation, external edits, speech cleanup")
         let c = Controller()
         let terms = try Terms(Terms.defaults)
         precondition(terms.vocabulary.words.count == 200)

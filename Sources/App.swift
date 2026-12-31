@@ -106,6 +106,21 @@ struct TranscriptionProgress {
     @Published var ai = false
     @Published var bound = false
     var target: Target?
+    private var live: LiveInput?
+    @Published var proposal: URL?
+    private var lastSync = Date.distantPast
+    private func updateDraft(_ candidate:String, terms:Terms?) {
+        guard phase == .capturing, let live, !live.stopped, uninterrupted,
+              Date().timeIntervalSince(lastSync) >= 0.32 else { return }
+        let value = Self.singleLine(SpeechCleanup.apply(terms?.format(candidate) ?? candidate))
+        guard !value.isEmpty, value != live.range.written else { return }
+        lastSync = Date()
+        _ = live.sync(value)
+    }
+    private func rollbackDraft() {
+        if let live, uninterrupted, live.attempted { _ = live.sync("") }
+        live = nil
+    }
     var interaction: Any?
     var activation: NSObjectProtocol?
     var uninterrupted = false
@@ -216,6 +231,8 @@ struct TranscriptionProgress {
         return true
     }
     func refresh() {
+        let next = Proposals.pending()
+        if proposal != next { proposal = next }
         micOK = AVCaptureDevice.authorizationStatus(for:.audio) == .authorized
         if waitingForMicSettings && micOK {
             waitingForMicSettings = false
@@ -329,6 +346,8 @@ struct TranscriptionProgress {
         guard micOK else { showSettings(); return }
         if dest.secure { note = "パスワード欄では録音できません"; showSettings(); return }
         target = dest
+        live = LiveInput(dest)
+        lastSync = .distantPast
         watch()
         pending = ""
         menu.items[1].isHidden = true
@@ -394,11 +413,11 @@ struct TranscriptionProgress {
             await previous?.value
             guard !Task.isCancelled else { return }
             do {
-                let raw = try await recognize(model,recorder,vocabulary:model.supportsVocabulary ? terms?.vocabulary : nil).trimmingCharacters(in:.whitespacesAndNewlines)
+                let raw = try await recognize(model,recorder,terms:terms).trimmingCharacters(in:.whitespacesAndNewlines)
                 try Task.checkCancellation()
                 mic = nil
-                text = terms?.format(raw) ?? raw
-                guard !raw.isEmpty else { toast("音声を認識できませんでした"); return }
+                text = SpeechCleanup.apply(terms?.format(raw) ?? raw)
+                guard !raw.isEmpty else { rollbackDraft(); toast("音声を認識できませんでした"); return }
                 if mode != .raw {
                     phase = .formatting
                     do {
@@ -413,7 +432,18 @@ struct TranscriptionProgress {
                     toast("アクセシビリティ未許可。波形メニューからコピー",keep:true)
                     return
                 }
-                guard dest.matches(Target(),uninterrupted:uninterrupted) else {
+                if let live, live.attempted {
+                    let value = Self.singleLine(text)
+                    guard uninterrupted, live.sync(value) else {
+                        toast("入力を停止しました。全文は波形メニューからコピー",keep:true)
+                        return
+                    }
+                    pending = value
+                    menu.items[1].isHidden = false
+                    reset()
+                    return
+                }
+                guard live?.stopped != true, dest.matches(Target(),uninterrupted:uninterrupted) else {
                     toast("入力先を確認できません。波形メニューからコピー",keep:true); return
                 }
                 await insert()
@@ -421,6 +451,7 @@ struct TranscriptionProgress {
                 if Task.isCancelled { return }
                 if phase == .capturing { _ = recorder.stop() }
                 mic = nil
+                rollbackDraft()
                 toast(text.isEmpty ? "認識を中断しました" : "認識を中断。途中の結果は波形メニューからコピー",keep:!text.isEmpty)
             }
         }
@@ -433,9 +464,13 @@ struct TranscriptionProgress {
         return splitAtQuietPoints(prefix,chunk:70_400,search:9_000,window:640)[0].count
     }
 
-    func recognize(_ model:HaasTranscriber,_ recorder:LiveMicrophone,vocabulary:Vocabulary?) async throws -> String {
+    func recognize(_ model:HaasTranscriber,_ recorder:LiveMicrophone,terms:Terms?) async throws -> String {
+        let vocabulary = model.supportsVocabulary ? terms?.vocabulary : nil
+        let recognitionMode = model.modes.contains("intended") ? "intended" : "verbatim"
         var offset = 0
         #if arch(x86_64)
+        // One speculative pass per block. Never advance the audio cursor for a draft.
+        var draftedAt = -1
         while true {
             try Task.checkCancellation()
             let last = phase != .capturing
@@ -446,19 +481,26 @@ struct TranscriptionProgress {
                 let count = Self.nextBlock(data,final:last)
                 if count == 0 { break }
                 progress.begin(count)
-                let part = try await model.transcribe(Array(data.prefix(count)),mode:"verbatim",vocabulary:vocabulary)
+                let part = try await model.transcribe(Array(data.prefix(count)),mode:recognitionMode,vocabulary:vocabulary)
                 try Task.checkCancellation()
                 progress.finish()
                 text += part
+                updateDraft(text,terms:terms)
                 offset += count
                 if last && offset >= audio.count { break }
+            } else if available >= 24_000, available < 56_000, offset != draftedAt,
+                      let live, !live.stopped, uninterrupted {
+                draftedAt = offset
+                let draft = try await model.transcribe(Array(audio[offset...]),mode:recognitionMode,vocabulary:vocabulary)
+                try Task.checkCancellation()
+                updateDraft(text + draft,terms:terms)
             } else {
                 try await Task.sleep(for:.milliseconds(40))
             }
         }
         return text
         #else
-        let stream = try model.makeStreamSession(mode:"verbatim",vocabulary:vocabulary)
+        let stream = try model.makeStreamSession(mode:recognitionMode,vocabulary:vocabulary)
         let chunk = stream.chunkFrames * stream.samplesPerFrame
         while true {
             try Task.checkCancellation()
@@ -471,6 +513,8 @@ struct TranscriptionProgress {
                 _ = try await stream.step()
                 try Task.checkCancellation()
                 progress.finish()
+                text = stream.text
+                updateDraft(text,terms:terms)
             }
             if last { break }
             try await Task.sleep(for:.milliseconds(40))
@@ -509,6 +553,7 @@ struct TranscriptionProgress {
     func cancel() {
         guard phase != .pasting else { return }
         if phase == .capturing { _ = mic?.stop() }
+        rollbackDraft()
         previousTask = task
         task?.cancel()
         reset()
@@ -522,6 +567,7 @@ struct TranscriptionProgress {
         panel.contentView = nil
         task = nil
         mic = nil
+        live = nil
         target = nil
         text = ""
         note = "音声モデルの準備完了"

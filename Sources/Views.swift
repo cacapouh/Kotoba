@@ -51,7 +51,7 @@ struct SettingsView: View {
                     HStack {
                         Toggle("開発用語の辞書を使う",isOn:$c.useTerms)
                         Spacer()
-                        Button("辞書を編集…") { editingTerms = true }
+                        Button(c.proposal == nil ? "辞書を編集…" : "辞書を編集…（MCP）") { editingTerms = true }
                     }
                     Picker("文章整形",selection:$c.style) {
                         ForEach(Style.allCases,id:\.rawValue) { mode in
@@ -153,6 +153,12 @@ private struct EditTerms: View {
     @State private var invalid = false
     @State private var pendingImport: TermImport?
     @State private var importError: String?
+    @State private var applied: URL?
+    @State private var reviewing: URL?
+    private func removeProposal(_ url:URL) {
+        do { try FileManager.default.removeItem(at:url); c.proposal = Proposals.pending() }
+        catch { importError = "候補ファイルを削除できませんでした。" }
+    }
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         VStack(alignment:.leading,spacing:12) {
@@ -160,6 +166,19 @@ private struct EditTerms: View {
                 Text("開発用語の辞書").font(.title2.bold())
                 Spacer()
                 Button("CSVを読み込む…", action:selectCSV)
+            }
+            if let file = c.proposal, applied == nil {
+                HStack {
+                    Button("MCPの候補を確認…") {
+                        do {
+                            let csv = try TermImport.read(file)
+                            pendingImport = try TermImport(csv:csv,draft:draft)
+                            reviewing = file
+                        } catch { importError = error.localizedDescription }
+                    }
+                    Spacer()
+                    Button("候補を破棄",role:.destructive) { removeProposal(file) }
+                }
             }
             Text("1行に1語、表記と読みを入力してください。複数の読みは「、」で区切ります。")
             Text("編集欄の例　GitHub=ギットハブ、ギットハヴ").foregroundStyle(.secondary)
@@ -174,6 +193,7 @@ private struct EditTerms: View {
                 Button("保存") {
                     guard (try? Terms(draft)) != nil else { invalid = true; return }
                     c.termsList = draft
+                    if let applied { removeProposal(applied) }
                     dismiss()
                 }.buttonStyle(.borderedProminent)
             }
@@ -202,6 +222,7 @@ private struct EditTerms: View {
                     Spacer()
                     Button("キャンセル"){ pendingImport = nil }.keyboardShortcut(.cancelAction)
                     Button("編集欄に反映"){
+                        if let reviewing { applied = reviewing }
                         draft = plan.merged
                         invalid = false
                         pendingImport = nil
@@ -212,6 +233,7 @@ private struct EditTerms: View {
     }
 
     private func selectCSV() {
+        reviewing = nil
         let picker = NSOpenPanel()
         picker.allowedContentTypes = [.commaSeparatedText]
         picker.allowsMultipleSelection = false

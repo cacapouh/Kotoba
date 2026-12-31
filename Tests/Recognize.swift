@@ -4,7 +4,7 @@ import CoreML
  static func main() async {
   do {
    let model = try await HaasTranscriber.load(directory: URL(fileURLWithPath: ".model"), computeUnits: .cpuOnly)
-   let stream = try model.makeStreamSession(mode: "verbatim")
+   let stream = try model.makeStreamSession(mode: "intended")
    let audio = try loadAudio(url: URL(fileURLWithPath: ".test.wav"))
    for i in stride(from: 0, to: audio.count, by: 3200) {
     try stream.push(Array(audio[i..<min(i+3200,audio.count)]))

@@ -50,3 +50,15 @@ struct Terms {
         return vocabulary.format(result)
     }
 }
+
+// Keep these rewrites narrow: repeated words can be intentional, and
+// technical examples such as inline code should be left alone.
+enum SpeechCleanup {
+    static func apply(_ input:String) -> String {
+        guard !input.contains("`"), !input.contains("://") else { return input }
+        return input.replacingOccurrences(
+            of:"(こと|方法|設定|機能|仕組み|システム|チューニング)って[、 ]?って(?=何|なん|ど|どう|ある)",
+            with:"$1って",options:.regularExpression)
+            .replacingOccurrences(of:"できる、できる(?=こと|方法|機能)",with:"できる",options:.regularExpression)
+    }
+}
