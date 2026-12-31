@@ -140,22 +140,34 @@ struct TranscriptionProgress {
     }
     @objc func recover() {
         guard phase == .idle, !pending.isEmpty else { return }
-        Paste.copy(pending)
+        guard Paste.copy(pending) else {
+            toast("コピーできませんでした", extended:true)
+            return
+        }
         pending = ""
         menu.items[1].isHidden = true
         toast("コピーしました")
     }
-    func toast(_ value:String, keep:Bool = false) {
-        let saved = keep ? text : ""
-        reset()
-        if !saved.isEmpty {
-            pending = saved
-            menu.items[1].isHidden = false
+    func copyFallback(partial:Bool = false, copy:@MainActor (String) -> Bool = { Paste.copy($0) }) {
+        let result = Self.singleLine(text)
+        guard !result.isEmpty else {
+            toast(partial ? "認識を中断しました" : "音声を認識できませんでした")
+            return
         }
+        pending = result
+        menu.items[1].isHidden = false
+        if copy(result) {
+            toast(partial ? "途中の結果をコピーしました" : "コピーしました")
+        } else {
+            toast("コピーできませんでした。波形メニューから再試行", extended:true)
+        }
+    }
+    func toast(_ value:String, extended:Bool = false) {
+        reset()
         message = value
         display()
         dismissal = Task {
-            try? await Task.sleep(for:.milliseconds(keep ? 4200 : 1500))
+            try? await Task.sleep(for:.milliseconds(extended ? 4200 : 1500))
             guard !Task.isCancelled else { return }
             panel.orderOut(nil)
             panel.contentView = nil
@@ -426,7 +438,7 @@ struct TranscriptionProgress {
                     }
                 }
                 guard AXIsProcessTrusted() else {
-                    toast("アクセシビリティ未許可。波形メニューからコピー",keep:true)
+                    copyFallback()
                     return
                 }
                 if let live, live.attempted {
@@ -445,7 +457,7 @@ struct TranscriptionProgress {
                         }
                     }
                     guard uninterrupted, live.sync(value) else {
-                        toast("入力を停止しました。全文は波形メニューからコピー",keep:true)
+                        copyFallback()
                         return
                     }
                     pending = value
@@ -454,7 +466,7 @@ struct TranscriptionProgress {
                     return
                 }
                 guard live?.stopped != true, dest.matches(Target(),uninterrupted:uninterrupted) else {
-                    toast("入力先を確認できません。波形メニューからコピー",keep:true); return
+                    copyFallback(); return
                 }
                 await insert()
             } catch {
@@ -462,7 +474,7 @@ struct TranscriptionProgress {
                 if phase == .capturing { _ = recorder.stop() }
                 mic = nil
                 rollbackDraft()
-                toast(text.isEmpty ? "認識を中断しました" : "認識を中断。途中の結果は波形メニューからコピー",keep:!text.isEmpty)
+                copyFallback(partial:true)
             }
         }
     }
@@ -542,13 +554,14 @@ struct TranscriptionProgress {
             .trimmingCharacters(in:.whitespacesAndNewlines)
     }
     func insert() async {
-        guard let target, phase != .pasting else { return }
+        guard phase != .pasting else { return }
+        guard let target else { copyFallback(); return }
         text = Self.singleLine(text)
         guard !text.isEmpty else { toast("音声を認識できませんでした"); return }
         phase = .pasting
         keys.cancelKey(false)
         guard target.matches(Target(),uninterrupted:uninterrupted) else {
-            toast("入力先が変わりました。波形メニューからコピー",keep:true)
+            copyFallback()
             return
         }
         if await Paste.insert(text,into:target,uninterrupted:uninterrupted) {
@@ -557,7 +570,7 @@ struct TranscriptionProgress {
             reset()
         }
         else {
-            toast("入力結果をご確認ください。波形メニューからコピー",keep:true)
+            copyFallback()
         }
     }
     func cancel() {

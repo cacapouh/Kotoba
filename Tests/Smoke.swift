@@ -149,6 +149,30 @@ import SwiftUI
         precondition(!Paste.confirmed("声",previous:nil,after:nil,caret:1))
         precondition(!Paste.confirmed("語",previous:"語",after:"語abc",caret:4))
         print("OK: paste verification and ignored writes")
+        precondition(!Target.acceptsPaste(role:"AXButton",hasSelection:false,editable:false))
+        precondition(!Target.acceptsPaste(role:nil,hasSelection:false,editable:false))
+        precondition(Target.acceptsPaste(role:"AXTextField",hasSelection:false,editable:false))
+        precondition(Target.acceptsPaste(role:"AXWebArea",hasSelection:false,editable:true))
+        precondition(Target.acceptsPaste(role:"AXGroup",hasSelection:true,editable:false))
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        while c.menu.items.count < 2 { c.menu.addItem(NSMenuItem()) }
+        c.text = "前🍏\n後"
+        c.copyFallback { Paste.copy($0, to:board) }
+        precondition(board.string(forType:.string) == "前🍏 後")
+        precondition(c.message == "コピーしました" && c.pending == "前🍏 後")
+        precondition(c.phase == .idle && !c.menu.items[1].isHidden)
+        c.text = "再試行"
+        c.copyFallback { _ in false }
+        precondition(c.message.contains("コピーできません") && c.pending == "再試行")
+        c.text = "途中"
+        c.copyFallback(partial:true) { Paste.copy($0, to:board) }
+        precondition(c.message == "途中の結果をコピーしました")
+        c.text = "  "
+        c.copyFallback { _ in fatalError("Empty transcript overwrote clipboard") }
+        precondition(board.string(forType:.string) == "途中")
+        c.reset()
+        print("OK: automatic clipboard fallback, failed copy, partial and empty results")
         let raw = "テストです。"
         let result = try await Style.raw.apply(raw)
         precondition(result == raw)

@@ -112,8 +112,16 @@ struct Target {
         selection = Self.read(field, kAXSelectedTextRangeAttribute)
     }
     var secure: Bool { Self.read(field, kAXSubroleAttribute) as? String == kAXSecureTextFieldSubrole }
+    static func acceptsPaste(role:String?, hasSelection:Bool, editable:Bool) -> Bool {
+        hasSelection || editable || ["AXTextField","AXTextArea","AXComboBox","AXSearchField"].contains(role ?? "")
+    }
+    private var canPaste:Bool {
+        guard let field, !secure else { return false }
+        return Self.acceptsPaste(role:role, hasSelection:selection != nil,
+                                 editable:Self.read(field,"AXEditable") as? Bool == true)
+    }
     func matches(_ other: Target, uninterrupted: Bool = false) -> Bool {
-        guard pid == other.pid, pid > 0, pid != getpid(), !secure, !other.secure else { return false }
+        guard pid == other.pid, pid > 0, pid != getpid(), canPaste, other.canPaste else { return false }
         let sameWindow = window != nil && other.window != nil && CFEqual(window,other.window)
         if window != nil && !sameWindow { return false }
         if let field, let current = other.field, CFEqual(field,current) {
@@ -134,10 +142,10 @@ struct Target {
 }
 
 @MainActor enum Paste {
-    static func copy(_ text: String) {
-        let board = NSPasteboard.general
+    static func copy(_ text: String, to board: NSPasteboard = .general) -> Bool {
+        guard !text.isEmpty else { return false }
         _ = board.prepareForNewContents(with: .currentHostOnly)
-        board.setString(text, forType: .string)
+        return board.setString(text, forType: .string) && board.string(forType: .string) == text
     }
 
     // A successful AX write may leave web editors' internal documents unchanged.
