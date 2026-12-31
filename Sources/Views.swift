@@ -24,7 +24,12 @@ struct SettingsView: View {
                         ForEach(Keys.choices.indices,id:\.self) { i in Text(Keys.choices[i]).tag(i) }
                     }
                     if !c.bound { Text("使用中のキーです。別の組み合わせを選んでください。").foregroundStyle(.orange) }
-                    Toggle("会議モード",isOn:$c.meeting).disabled(!c.canChangeInput)
+                    VStack(alignment:.leading,spacing:5) {
+                        Toggle("会議モード",isOn:$c.meeting).disabled(!c.canChangeInput)
+                        Text("オンにすると録音開始音を消し、Bluetoothマイクを使いません。自動選択では内蔵マイクを優先します。会議アプリのミュートは変わりません。")
+                            .font(.callout).foregroundStyle(.secondary)
+                            .multilineTextAlignment(.leading).fixedSize(horizontal:false,vertical:true)
+                    }
                     Picker("Kotobaのマイク",selection:$c.inputID) {
                         Text(c.meeting ? "自動（内蔵マイク優先）" : "自動（Bluetoothを回避）").tag("")
                         ForEach(c.devices) { device in
@@ -34,10 +39,7 @@ struct SettingsView: View {
                             Text("未接続").tag(c.inputID)
                         }
                     }.disabled(!c.canChangeInput)
-                    if c.meeting {
-                        Text("開始音を止め、Bluetoothマイクの使用を避けます。会議アプリのミュートは変えません。")
-                            .font(.caption).foregroundStyle(.secondary)
-                    } else {
+                    if !c.meeting {
                         Toggle("録音開始時に音を鳴らす",isOn:$c.playStartSound)
                     }
                     Toggle("入力前に内容を確認する",isOn:$c.preview)
