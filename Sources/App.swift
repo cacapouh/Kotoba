@@ -434,6 +434,19 @@ struct TranscriptionProgress {
                 }
                 if let live, live.attempted {
                     let value = Self.singleLine(text)
+                    if live.stopped {
+                        // Let asynchronous AX updates settle before deciding whether paste is safe.
+                        try await Task.sleep(for:.milliseconds(250))
+                        try Task.checkCancellation()
+                        if live.reconcile(uninterrupted:uninterrupted) == .pasteOnce {
+                            try await Task.sleep(for:.milliseconds(150))
+                            try Task.checkCancellation()
+                            if live.reconcile(uninterrupted:uninterrupted) == .pasteOnce {
+                                await insert()
+                                return
+                            }
+                        }
+                    }
                     guard uninterrupted, live.sync(value) else {
                         toast("入力を停止しました。全文は波形メニューからコピー",keep:true)
                         return

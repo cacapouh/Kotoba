@@ -33,6 +33,33 @@ struct DictationRange {
     private(set) var range:DictationRange
     private(set) var attempted = false
     private(set) var stopped = false
+    private var confirmedDraft = false
+    private var requested: String?
+
+    enum Recovery: Equatable { case resume, pasteOnce, stop }
+    static func recovery(original:DictationRange, requested:String, confirmed:Bool,
+                         source:String, caret:Int, uninterrupted:Bool) -> Recovery {
+        guard uninterrupted, !requested.isEmpty else { return .stop }
+        var expected = original
+        expected.written = requested
+        if expected.matches(source,caret) { return .resume }
+        if !confirmed && original.written.isEmpty && original.matches(source,caret) { return .pasteOnce }
+        return .stop
+    }
+    // Some editors report writable AX text but ignore edits or publish them late.
+    // Only an untouched, still-focused field is eligible for the normal paste.
+    func reconcile(uninterrupted:Bool) -> Recovery {
+        guard stopped, let requested, focused(), let caret = Paste.caret(field),
+              let source = Target.read(field,kAXValueAttribute) as? String else { return .stop }
+        let decision = Self.recovery(original:range,requested:requested,confirmed:confirmedDraft,
+                                     source:source,caret:caret,uninterrupted:uninterrupted)
+        if decision == .resume {
+            range.written = requested
+            confirmedDraft = true
+            stopped = false
+        }
+        return decision
+    }
     init?(_ dest:Target) {
         guard dest.pid > 0, dest.pid != getpid(), dest.window != nil, !dest.secure,
               let field = dest.field, ["AXTextArea","AXTextField","AXComboBox"].contains(dest.role ?? ""),
@@ -59,6 +86,7 @@ struct DictationRange {
     }
     func sync(_ next:String) -> Bool {
         guard !stopped else { return false }
+        requested = nil
         stopped = true // fail closed if an edit or a read is ambiguous
         guard verified() else { return false }
         if range.written.utf8.elementsEqual(next.utf8) { stopped = false; return true }
@@ -75,9 +103,12 @@ struct DictationRange {
             else { return false }
         }
         attempted = true
+        requested = next
         guard AXUIElementSetAttributeValue(field,kAXSelectedTextAttribute as CFString,replacement as CFString) == .success else { return false }
+        let previous = range.written
         range.written = next
-        guard verified() else { return false }
+        guard verified() else { range.written = previous; return false }
+        confirmedDraft = true
         stopped = false
         return true
     }

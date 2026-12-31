@@ -50,6 +50,15 @@ import SwiftUI
         precondition(SpeechCleanup.apply("できる、できることってって何？") == "できることって何？")
         precondition(SpeechCleanup.apply("行ってって言った") == "行ってって言った")
         print("OK: UTF-16 insertion, revisions, cancellation, external edits, speech cleanup")
+        let empty = DictationRange("",caret:0)!
+        precondition(LiveInput.recovery(original:empty,requested:"仮",confirmed:false,source:"",caret:0,uninterrupted:true) == .pasteOnce)
+        precondition(LiveInput.recovery(original:empty,requested:"仮",confirmed:false,source:"仮",caret:1,uninterrupted:true) == .resume)
+        precondition(LiveInput.recovery(original:empty,requested:"仮",confirmed:false,source:"別",caret:1,uninterrupted:true) == .stop)
+        precondition(LiveInput.recovery(original:empty,requested:"仮",confirmed:true,source:"",caret:0,uninterrupted:true) == .stop)
+        precondition(LiveInput.recovery(original:empty,requested:"仮",confirmed:false,source:"",caret:0,uninterrupted:false) == .stop)
+        let existing = DictationRange("前後",caret:1)!
+        precondition(LiveInput.recovery(original:existing,requested:"仮",confirmed:false,source:"前後",caret:0,uninterrupted:true) == .stop)
+        print("OK: ignored initial AX draft, delayed write, changed text, moved caret, interrupted input")
         let c = Controller()
         let terms = try Terms(Terms.defaults)
         precondition(terms.vocabulary.words.count == 200)
