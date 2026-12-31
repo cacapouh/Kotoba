@@ -49,6 +49,24 @@ struct Terms {
         }
         return vocabulary.format(result)
     }
+
+    // This ambiguous homophone needs context from the same sentence. Never
+    // rewrite provisional text, quoted terms, or an explicit dictionary entry.
+    func prepareForEditing(_ text:String) -> String {
+        guard text.contains("スイカ学習"), !vocabulary.words.isEmpty,
+              !vocabulary.words.contains(where: { $0.written.contains("スイカ学習") }),
+              text.range(of:"[`「『“\"]|://",options:.regularExpression) == nil else { return text }
+        var result = text
+        let sentences = text.matches(of:#/[^。！？!?\n]+/#)
+        for sentence in sentences.reversed() {
+            let part = String(sentence.output)
+            guard part.contains("スイカ学習"),
+                  part.range(of:"アプリ|モデル|ニューラルネット|機械学習|学習データ|生成AI|LLM",options:.regularExpression) != nil,
+                  part.range(of:"果物|農業|栽培|収穫|野菜|教材|絵本|スイカ学習アプリ",options:.regularExpression) == nil else { continue }
+            result.replaceSubrange(sentence.range,with:part.replacingOccurrences(of:"スイカ学習",with:"追加学習"))
+        }
+        return result
+    }
 }
 
 // Keep these rewrites narrow: repeated words can be intentional, and

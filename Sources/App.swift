@@ -463,7 +463,8 @@ struct TranscriptionProgress {
                 if mode != .raw {
                     phase = .formatting
                     do {
-                        let result = try await mode.apply(text)
+                        let source = terms?.prepareForEditing(text) ?? text
+                        let result = try await mode.apply(source)
                         try Task.checkCancellation()
                         editorState = .ready
                         text = terms?.format(result) ?? result

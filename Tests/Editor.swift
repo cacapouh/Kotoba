@@ -3,6 +3,30 @@ import Foundation
 @main struct EditorTest {
     static func main() async throws {
         let editor = LocalEditor(port:UInt16(CommandLine.arguments[1])!)
+        precondition(!LocalEditor.accepts("どうしましたか？ 同期できますか？",for:"同期できますか？"))
+        precondition(LocalEditor.accepts("同期できますか？ 保存できますか？",for:"同期できるかな。保存できますか。"))
+        let duplicate = "えっと、あの、日程を、日程を確認しといて。"
+        precondition(LocalEditor.prepare(duplicate,style:.polish) == "日程を確認しておいてください。")
+        precondition(LocalEditor.prepare(duplicate,style:.clean) == "日程を確認しといて。")
+        precondition(LocalEditor.prepare(duplicate,style:.raw) == duplicate)
+        precondition(LocalEditor.prepare("あの時は、とても、とても困った。",style:.polish) == "あの時は、とても、とても困った。")
+        for literal in ["「えっと、こんにちは」", "https://example.org の資料を、資料を送る", "`x` をを表示"] {
+            precondition(LocalEditor.prepare(literal,style:.polish) == literal)
+        }
+        precondition(!LocalEditor.accepts("修正しておきました。",for:"修正しておいてください。"))
+        precondition(!LocalEditor.accepts("同期できます。",for:"同期できるかな？"))
+        precondition(!LocalEditor.accepts("削除してください。",for:"削除しないでください。"))
+        precondition(!LocalEditor.accepts("送信してください。",for:"送信してはいけません。"))
+        precondition(LocalEditor.accepts("解決策はありますか？",for:"なんとかならん？"))
+        precondition(LocalEditor.accepts("設定を変更してください。",for:"設定を変更して。"))
+        precondition(LocalEditor.accepts("更新しました。",for:"更新しました。"))
+        precondition(!LocalEditor.accepts("予定は 언제 ですか？",for:"予定はいつですか？"))
+        precondition(LocalEditor.accepts("予定は 언제 ですか？",for:"予定は 언제 ですか？"))
+        precondition(LocalEditor.accepts("データを確認できますか？",for:"データを確認することは可能ですか？"))
+        precondition(LocalEditor.prepare("変換することって可能かな。",style:.polish) == "変換することは可能ですか？")
+        precondition(!LocalEditor.accepts("保存する機能があります。確認してください。",for:"保存できるようにしてください。"))
+        precondition(LocalEditor.accepts("保存する機能があります。",for:"保存する機能がある。"))
+        print("OK: filler boundaries, repetition, intent, negation and completion checks")
         let source = "えっと、GitHubを開いて"
         let raw = try await editor.edit(source,style:.raw)
         precondition(raw == source)

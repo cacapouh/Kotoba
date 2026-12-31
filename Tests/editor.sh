@@ -29,7 +29,8 @@ class Mock(BaseHTTPRequestHandler):
             self.reply(dict(status='pulling',completed=2,total=4),dict(status='success'))
             return
         assert self.path=='/api/chat'
-        assert req['messages'][1]['content']=='えっと、GitHubを開いて'
+        assert req['messages'][-1]==dict(role='user',content='原文：GitHubを開いて')
+        assert req['messages'][-2]['role']=='assistant'
         assert not req['stream'] and req['options']['num_ctx']==4096
         n=calls.count('/api/chat')
         if n==4:

@@ -100,6 +100,12 @@ import SwiftUI
         let custom = try Terms("MyKit＝マイキット、まいきっと")
         precondition(custom.format("マイキットを開く") == "MyKitを開く")
         precondition(custom.format("ギターブリポストリ") == "ギターブリポストリ")
+        precondition(terms.prepareForEditing("モデルのスイカ学習を試す") == "モデルの追加学習を試す")
+        for literal in ["スイカ学習の教材アプリ","スイカ学習。別のモデル。","「スイカ学習」のアプリ","アプリで `スイカ学習`"] {
+            precondition(terms.prepareForEditing(literal) == literal)
+        }
+        let fruit = try Terms("スイカ学習=すいかがくしゅう")
+        precondition(fruit.prepareForEditing("アプリでスイカ学習") == "アプリでスイカ学習")
         print("OK: technical terminology, code, custom readings, unrelated guitar")
         let settings = NSHostingView(rootView:SettingsView(c:c))
         precondition(settings.fittingSize == NSSize(width:500,height:680))
