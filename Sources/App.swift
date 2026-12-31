@@ -53,8 +53,12 @@ struct TranscriptionProgress {
     @Published var seconds = 0
     @Published var bars = Array(repeating: Float(0), count: 36)
     @Published var shortcut = min(4,max(0,UserDefaults.standard.object(forKey:"shortcutV2") as? Int ?? 4))
-    @Published var style = Style(rawValue: UserDefaults.standard.integer(forKey:"style")) ?? .raw {
-        didSet { UserDefaults.standard.set(style.rawValue,forKey:"style") }
+    @Published var style = Style(rawValue: UserDefaults.standard.integer(forKey:"gemmaStyle")) ?? .raw {
+        didSet {
+            UserDefaults.standard.set(style.rawValue,forKey:"gemmaStyle")
+            if style == .raw { stopSetup() }
+            else if setupTask == nil { checkEditor() }
+        }
     }
     @Published var useTerms = UserDefaults.standard.object(forKey:"useTerms") as? Bool ?? true {
         didSet { UserDefaults.standard.set(useTerms, forKey:"useTerms") }
@@ -99,7 +103,36 @@ struct TranscriptionProgress {
     }
     @Published var micOK = false
     @Published var access = false
-    @Published var ai = false
+    enum EditorState:Equatable {
+        case unchecked, checking, offline, missing, downloading(String), failed, ready, original(String)
+    }
+    @Published var editorState = EditorState.unchecked
+    private var setupTask:Task<Void,Never>?
+    func stopSetup() {
+        setupTask?.cancel()
+        setupTask = nil
+        editorState = .unchecked
+    }
+    func checkEditor(download:Bool = false) {
+        guard style != .raw, setupTask == nil else { return }
+        editorState = download ? .downloading("取得を開始しています…") : .checking
+        setupTask = Task {
+            do {
+                if download {
+                    try await LocalEditor.shared.download { status in
+                        if !Task.isCancelled { self.editorState = .downloading(status) }
+                    }
+                } else { try await LocalEditor.shared.check() }
+                guard !Task.isCancelled else { return }
+                editorState = .ready
+            } catch {
+                guard !Task.isCancelled else { return }
+                if case LocalEditor.Failure.missing = error { editorState = .missing }
+                else { editorState = download ? .failed : .offline }
+            }
+            setupTask = nil
+        }
+    }
     @Published var bound = false
     var target: Target?
     private var live: LiveInput?
@@ -249,7 +282,6 @@ struct TranscriptionProgress {
         let trusted = AXIsProcessTrusted()
         if trusted && !access && shortcut == 4 { bound = keys.bind(4) }
         access = trusted
-        ai = Style.available
     }
     func bind(_ index: Int) {
         bound = keys.bind(index)
@@ -271,6 +303,7 @@ struct TranscriptionProgress {
     @objc func showSettings() {
         refreshDevices()
         refresh()
+        if editorState == .unchecked { checkEditor() }
         presentSettings()
     }
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -432,9 +465,19 @@ struct TranscriptionProgress {
                     do {
                         let result = try await mode.apply(text)
                         try Task.checkCancellation()
+                        editorState = .ready
                         text = terms?.format(result) ?? result
                     } catch {
-                        guard !Task.isCancelled else { return } // Fall back to the transcript.
+                        guard !Task.isCancelled else { return }
+                        if setupTask == nil {
+                            switch error {
+                            case LocalEditor.Failure.missing: editorState = .missing
+                            case LocalEditor.Failure.tooLong: editorState = .original("長文のため原文を使用しました。")
+                            case LocalEditor.Failure.invalid: editorState = .original("整形結果を確認できず原文を使用しました。")
+                            case let e as URLError where e.code == .cannotConnectToHost: editorState = .offline
+                            default: editorState = .original("整形できず原文を使用しました。")
+                            }
+                        }
                     }
                 }
                 guard AXIsProcessTrusted() else {

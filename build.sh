@@ -31,17 +31,7 @@ while read -r size hash path; do
   mkdir -p "$res/Model/$(dirname "$path")"
   cp ".model/$path" "$res/Model/$path"
 done < Model.list
-flags=()
-if [[ "$arch" = x86_64 ]]; then
-  flags=(-D INTEL_EXPERIMENTAL)
-elif [[ $(xcrun --show-sdk-version | cut -d. -f1) -ge 26 ]]; then
-  flags=(-Xlinker -weak_framework -Xlinker FoundationModels)
-elif [[ -f .sdk/FoundationModels.swiftmodule ]]; then
-  flags=(-I .sdk -L .sdk -Xlinker -weak-lFoundationModels)
-else
-  echo 'macOS 26 SDK (Xcode 26+) required for Apple Intelligence'; exit 1
-fi
-swiftc -swift-version 5 -target "$arch-apple-macos15.0" -I "$out" "${flags[@]}" -whole-module-optimization Sources/*.swift Vendor/LiveMicrophone.swift "$out/HaasCoreML.o" -o "$app/Contents/MacOS/Kotoba"
+swiftc -swift-version 5 -target "$arch-apple-macos15.0" -I "$out" -whole-module-optimization Sources/*.swift Vendor/LiveMicrophone.swift "$out/HaasCoreML.o" -o "$app/Contents/MacOS/Kotoba"
 swiftc -swift-version 5 -target "$arch-apple-macos15.0" MCP/main.swift Sources/Proposals.swift -o "$app/Contents/MacOS/kotoba-mcp"
 codesign --force --sign - "$app/Contents/MacOS/kotoba-mcp"
 codesign --force --sign - "$app"

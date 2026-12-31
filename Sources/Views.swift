@@ -49,11 +49,10 @@ struct SettingsView: View {
                     }
                     Picker("文章整形",selection:$c.style) {
                         ForEach(Style.allCases,id:\.rawValue) { mode in
-                            Text(mode.label).tag(mode).disabled(mode != .raw && !c.ai)
+                            Text(mode.label).tag(mode)
                         }
-                    }
-                } footer: {
-                    Text(c.ai ? "文章整形にはApple Intelligenceの端末内モデルを使います。" : "文章整形はApple Intelligence対応のMac（macOS 26以降）で利用できます。")
+                    }.disabled(c.phase != .idle && c.phase != .failed)
+                    if c.style != .raw { EditorSetup(c:c) }
                 }
                 Section {
                     permission("マイク", "mic", c.micOK, true)
@@ -94,6 +93,45 @@ struct SettingsView: View {
                 Button(c.requestedAccess ? "システム設定を開く…" : "アクセシビリティを許可…"){ c.permission(false) }.buttonStyle(.borderedProminent)
             } else { Button("許可する"){c.permission(microphone)}.disabled(c.requestingMic) }
         }
+    }
+}
+
+private struct EditorSetup: View {
+    @ObservedObject var c:Controller
+    var body:some View {
+        VStack(alignment:.leading,spacing:6) {
+            Text("Gemma 3 4B · Google").font(.headline)
+            Text("録音後にこのMacのOllamaで整形します。使えないときは原文を入力します。")
+                .foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            switch c.editorState {
+            case .unchecked, .checking:
+                ProgressView().controlSize(.small)
+            case .ready:
+                Label("準備完了",systemImage:"checkmark.circle").foregroundStyle(.green)
+            case .offline:
+                Text("Ollamaをインストールして起動してください。")
+                HStack {
+                    Link("Ollamaを入手",destination:URL(string:"https://ollama.com/download/mac")!)
+                    Button("再確認") { c.checkEditor() }
+                }
+            case .missing, .failed:
+                if c.editorState == .failed { Text("取得できませんでした。Ollamaと通信環境を確認してください。") }
+                HStack {
+                    Button("モデルを取得（約3.4 GB）") { c.checkEditor(download:true) }
+                    Link("Gemmaの利用条件",destination:URL(string:"https://ai.google.dev/gemma/terms")!)
+                }
+            case .downloading(let label):
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text(label)
+                    Button("中止") { c.stopSetup(); c.checkEditor() }
+                }
+            case .original(let reason):
+                Text(reason)
+                Button("接続を確認") { c.checkEditor() }
+            }
+        }.font(.callout).buttonStyle(.bordered)
+        .onAppear { if c.editorState == .unchecked { c.checkEditor() } }
     }
 }
 

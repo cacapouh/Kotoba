@@ -65,7 +65,7 @@ while let line = readLine() {
         initialized = true
         send(id,["protocolVersion":versions.contains(version) ? version : versions[0],
                  "capabilities":["tools":["listChanged":false]],
-                 "serverInfo":["name":"kotoba","version":"0.7.4"]])
+                 "serverInfo":["name":"kotoba","version":"0.8.0"]])
     case "ping": send(id,[:])
     case _ where !initialized: send(id,error:-32002,message:"Not initialized")
     case "tools/list": send(id,["tools":[tool]])
